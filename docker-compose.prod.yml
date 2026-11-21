@@ -140,6 +140,10 @@ services:
       target: prod
     container_name: lms_backend
     restart: always
+    # mail.xiuedu.uz -> LXC LAN IP: hairpin NAT'dan qochish uchun.
+    # Hostname saqlanadi, shuning uchun TLS sertifikat nomi mos keladi.
+    extra_hosts:
+      - "mail.xiuedu.uz:192.168.131.3"
     ports:
       - "${BACKEND_PORT:-8200}:8000"
     depends_on:
