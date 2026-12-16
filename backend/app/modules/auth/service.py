@@ -26,6 +26,8 @@ from app.modules.auth.exceptions import (
     InvalidCredentialsError,
     InvalidTokenError,
     InvalidTotpError,
+    PasswordLoginNotAllowedError,
+    RegistrationDisabledError,
     SessionRevokedError,
     TwoFactorRequiredError,
     UserAlreadyExistsError,
@@ -58,6 +60,8 @@ class AuthService:
     # ---------------------------------------------------------------
 
     async def register(self, data: RegisterRequest, ctx: AuthContext) -> User:
+        if not settings.SELF_REGISTRATION_ENABLED:
+            raise RegistrationDisabledError()
         existing = await self._get_by_email(data.email)
         if existing:
             raise UserAlreadyExistsError()
@@ -107,6 +111,13 @@ class AuthService:
             await self._record_attempt(ident, user.id, ctx, success=False, reason="account_disabled")
             raise AccountDisabledError()
 
+        # Kirish siyosati: parol bilan faqat administratorlar (PASSWORD_LOGIN_ROLES)
+        if not await self.may_use_password_login(user.id):
+            await self._record_attempt(
+                ident, user.id, ctx, success=False, reason="password_login_not_allowed"
+            )
+            raise PasswordLoginNotAllowedError()
+
         if user.is_2fa_enabled:
             if not data.totp_code:
                 raise TwoFactorRequiredError()
@@ -128,6 +139,26 @@ class AuthService:
 
         tokens = await self._issue_tokens(user, ctx)
         return user, tokens
+
+    async def may_use_password_login(self, user_id: int) -> bool:
+        """Foydalanuvchida PASSWORD_LOGIN_ROLES'dan kamida bitta faol global rol bormi."""
+        allowed = settings.password_login_roles
+        if not allowed:
+            return False
+        found = (
+            await self.db.execute(
+                select(UserRole.id)
+                .join(Role, Role.id == UserRole.role_id)
+                .where(
+                    UserRole.user_id == user_id,
+                    UserRole.scope_type == "global",
+                    Role.code.in_(allowed),
+                    (UserRole.expires_at.is_(None)) | (UserRole.expires_at > _now()),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return found is not None
 
     # ---------------------------------------------------------------
     # Refresh

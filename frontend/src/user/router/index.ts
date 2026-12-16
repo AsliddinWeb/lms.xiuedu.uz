@@ -28,11 +28,8 @@ const routes: RouteRecordRaw[] = [
     meta: { redirectIfAuth: true },
     children: [
       { path: 'login', name: 'login', component: () => import('@user/views/auth/LoginView.vue') },
-      {
-        path: 'register',
-        name: 'register',
-        component: () => import('@user/views/auth/RegisterView.vue'),
-      },
+      // Ochiq ro'yxatdan o'tish yopilgan — talaba/xodimlar HEMIS orqali kiradi
+      { path: 'register', name: 'register', redirect: { name: 'login' } },
       {
         path: 'forgot-password',
         name: 'forgot-password',

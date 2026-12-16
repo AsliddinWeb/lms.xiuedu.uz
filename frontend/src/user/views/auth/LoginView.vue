@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import axios from 'axios'
 import { ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import UiAlert from '@shared/components/ui/UiAlert.vue'
@@ -25,7 +25,15 @@ const remember = ref(false)
 const requires2FA = ref(false)
 const errorMsg = ref<string | null>(null)
 
-// Phase 15 — HEMIS OAuth (talaba/pedagog tanlash)
+// Asosiy kirish: faqat HEMIS OAuth. Email+parol — faqat administratorlar.
+const showAdmin = ref(false)
+
+function goAfterLogin() {
+  const redirect = (route.query.redirect as string) || '/app/dashboard'
+  router.push(redirect)
+}
+
+// HEMIS OAuth (talaba / xodim tanlash)
 const hemisDropdownOpen = ref(false)
 const hemisLoading = ref(false)
 const hemisRef = ref<HTMLElement | null>(null)
@@ -38,8 +46,7 @@ async function handleSubmit() {
       password: password.value,
       totp_code: totpCode.value || undefined,
     })
-    const redirect = (route.query.redirect as string) || '/app/dashboard'
-    router.push(redirect)
+    goAfterLogin()
   } catch (err) {
     if (axios.isAxiosError(err)) {
       const detail = err.response?.data?.detail
@@ -178,17 +185,21 @@ async function startHemisOAuth(role: 'student' | 'employee') {
     </div>
 
     <p class="text-[12px] text-muted-foreground mb-4 text-center">
-      {{ t('auth.hemis_recommended') }}
+      {{ t('auth.hemis_oauth_hint') }}
     </p>
 
-    <!-- Divider — admin/staff email login -->
-    <div class="flex items-center gap-3 my-6 text-muted-foreground">
-      <div class="flex-1 h-px bg-border"></div>
-      <span class="font-mono text-[11px] uppercase tracking-wider">{{ t('auth.or_email_admin') }}</span>
-      <div class="flex-1 h-px bg-border"></div>
+    <!-- 2. Administratorlar — email + parol (faqat PASSWORD_LOGIN_ROLES) -->
+    <div class="mt-6 text-center">
+      <button
+        type="button"
+        class="text-[12px] text-muted-foreground hover:text-foreground hover:underline"
+        @click="showAdmin = !showAdmin"
+      >
+        {{ showAdmin ? t('auth.admin_login_hide') : t('auth.admin_login_toggle') }}
+      </button>
     </div>
 
-    <form @submit.prevent="handleSubmit">
+    <form v-if="showAdmin" class="mt-4" @submit.prevent="handleSubmit">
       <UiFormField :label="t('auth.field_email_or_pinfl')" required>
         <UiInput
           v-model="email"
@@ -241,14 +252,5 @@ async function startHemisOAuth(role: 'student' | 'employee') {
       </UiButton>
     </form>
 
-    <div class="mt-8 pt-6 border-t border-border text-center">
-      <span class="text-[13px] text-muted-foreground">{{ t('auth.no_account') }}</span>
-      <RouterLink
-        :to="{ name: 'register' }"
-        class="text-[13px] text-foreground font-medium ml-1 hover:underline"
-      >
-        {{ t('auth.to_register') }} →
-      </RouterLink>
-    </div>
   </UiAuthLayout>
 </template>

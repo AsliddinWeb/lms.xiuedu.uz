@@ -103,6 +103,20 @@ class Settings(BaseSettings):
     HEMIS_SSO_TARGET: str = "lms"
     # Avtomatik to'liq sync oralig'i (daqiqa). 0 — o'chiq (faqat admin qo'lda).
     HEMIS_SYNC_INTERVAL_MINUTES: int = 0
+
+    # --- Kirish siyosati ---
+    # Email/telefon + parol bilan kirish faqat shu rollarga (vergul bilan).
+    # Qolgan barcha foydalanuvchilar faqat HEMIS orqali kiradi.
+    PASSWORD_LOGIN_ROLES: str = "super_admin"
+    # Ochiq ro'yxatdan o'tish (/auth/register). HEMIS'ga o'tilgach o'chiq.
+    SELF_REGISTRATION_ENABLED: bool = False
+    # HEMIS login+parolni LMS orqali proksilash (/auth/login/hemis, /hemis-tutor).
+    # O'chiq: talaba/xodimlar faqat HEMIS OAuth orqali kiradi — parol LMS'ga kelmaydi.
+    HEMIS_PASSWORD_LOGIN_ENABLED: bool = False
+
+    @property
+    def password_login_roles(self) -> set[str]:
+        return {r.strip() for r in self.PASSWORD_LOGIN_ROLES.split(",") if r.strip()}
     # Backend API sahifa hajmi (HEMIS maksimal 200)
     HEMIS_SYNC_PAGE_SIZE: int = 200
     # HEMIS Department.structureType kodlari: qaysilari fakultet, qaysilari kafedra.

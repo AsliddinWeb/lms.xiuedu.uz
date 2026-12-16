@@ -328,7 +328,7 @@
   "auth": {
     "login_title": "Tizimga kirish",
     "login_welcome": "Xush kelibsiz",
-    "login_subtitle": "Hisobingizga kirish uchun ma'lumotlaringizni kiriting",
+    "login_subtitle": "Talaba va xodimlar HEMIS hisobi orqali kiradi",
     "login_btn": "Kirish",
     "register_title": "Ro'yxatdan o'tish",
     "register_heading": "Yangi akkaunt",
@@ -344,7 +344,7 @@
     "or_email_admin": "yoki admin/xodim sifatida",
     "with_oneid": "OneID orqali kirish",
     "with_hemis": "HEMIS orqali kirish",
-    "hemis_recommended": "Talabalar va o'qituvchilar uchun tavsiya etiladi",
+    "hemis_recommended": "Xodim va pedagoglar HEMIS portali orqali kiradi",
     "sso_side_desc": "HEMIS portalida login bo'lgansiz. Hisobingizni LMS bilan bog'lash uchun bir oz kuting.",
     "sso_callback_title": "HEMIS bilan ulanmoqda",
     "sso_callback_subtitle": "Sizning HEMIS sessiyangiz tekshirilmoqda.",
@@ -456,7 +456,10 @@
     "verify_ok_body": "Email manzilingiz muvaffaqiyatli tasdiqlandi.",
     "verify_error": "Tasdiqlash muvaffaqiyatsiz",
     "btn_goto_dashboard": "Dashboard",
-    "btn_goto_login": "Kirish sahifasiga"
+    "btn_goto_login": "Kirish sahifasiga",
+    "admin_login_toggle": "Administrator sifatida kirish",
+    "admin_login_hide": "Administrator kirishini yopish",
+    "hemis_oauth_hint": "Talaba yoki xodimni tanlang — HEMIS sahifasida kirib, LMS'ga qaytasiz"
   },
   "admin_auth": {
     "breadcrumb": "Administrator kirish",

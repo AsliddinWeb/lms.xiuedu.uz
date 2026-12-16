@@ -122,6 +122,14 @@ async def register(
     )
 
 
+def _require_hemis_password_login() -> None:
+    """HEMIS parolini LMS orqali proksilash sukut bo'yicha o'chiq (faqat OAuth)."""
+    if not settings.HEMIS_PASSWORD_LOGIN_ENABLED:
+        from app.modules.auth.exceptions import HemisPasswordLoginDisabledError
+
+        raise HemisPasswordLoginDisabledError()
+
+
 @router.post("/login", response_model=TokenResponse, summary="Email + parol bilan kirish")
 async def login(
     data: LoginRequest,
@@ -149,6 +157,7 @@ async def login_hemis(
     db: DbSession,
     redis: RedisClient,
 ) -> TokenResponse:
+    _require_hemis_password_login()
     _user, tokens = await login_via_hemis(
         db,
         redis,
@@ -181,6 +190,7 @@ async def login_hemis_tutor(
         - Bizning user'ga 'teacher' role biriktiriladi (student emas)
         - Tutor JWT alohida Redis cache namespace'da saqlanadi
     """
+    _require_hemis_password_login()
     _user, tokens = await login_via_hemis_tutor(
         db,
         redis,
@@ -370,7 +380,13 @@ async def forgot_password(data: ForgotPasswordRequest, db: DbSession) -> Respons
         User.email == data.email.lower().strip(), User.deleted_at.is_(None)
     )
     user = (await db.execute(stmt)).scalar_one_or_none()
-    if user is not None and user.is_active:
+    # Parol faqat administratorlarda — boshqalarga reset xati yuborilmaydi
+    # (javob baribir 204: email mavjudligi fosh qilinmaydi)
+    if (
+        user is not None
+        and user.is_active
+        and await AuthService(db, None).may_use_password_login(user.id)  # type: ignore[arg-type]
+    ):
         raw = await token_service.issue_password_reset_token(db, user)
         await db.commit()
         reset_url = f"{settings.APP_FRONTEND_URL}/reset-password?token={raw}"
@@ -385,6 +401,10 @@ async def forgot_password(data: ForgotPasswordRequest, db: DbSession) -> Respons
 )
 async def reset_password(data: ResetPasswordRequest, db: DbSession) -> Response:
     user = await token_service.consume_password_reset_token(db, data.token)
+    if not await AuthService(db, None).may_use_password_login(user.id):  # type: ignore[arg-type]
+        from app.modules.auth.exceptions import PasswordLoginNotAllowedError
+
+        raise PasswordLoginNotAllowedError()
     user.password_hash = hash_password(data.new_password)
     user.failed_login_attempts = 0
     user.locked_until = None

@@ -59,3 +59,32 @@ class SessionRevokedError(AppException):
         super().__init__(
             "Sessiya bekor qilingan", status.HTTP_401_UNAUTHORIZED, "session_revoked"
         )
+
+
+class PasswordLoginNotAllowedError(AppException):
+    """Parol bilan kirish faqat administratorlarga — qolganlar HEMIS orqali."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Parol bilan kirish faqat administratorlar uchun. Iltimos, HEMIS orqali kiring.",
+            status.HTTP_403_FORBIDDEN,
+            "password_login_not_allowed",
+        )
+
+
+class RegistrationDisabledError(AppException):
+    def __init__(self) -> None:
+        super().__init__(
+            "Ro'yxatdan o'tish yopilgan. Talaba va xodimlar HEMIS orqali kiradi.",
+            status.HTTP_403_FORBIDDEN,
+            "registration_disabled",
+        )
+
+
+class HemisPasswordLoginDisabledError(AppException):
+    def __init__(self) -> None:
+        super().__init__(
+            "HEMIS login/parol bilan kirish o'chirilgan. HEMIS portali (OAuth) orqali kiring.",
+            status.HTTP_403_FORBIDDEN,
+            "hemis_password_login_disabled",
+        )

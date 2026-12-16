@@ -328,7 +328,7 @@
   "auth": {
     "login_title": "Вход в систему",
     "login_welcome": "Добро пожаловать",
-    "login_subtitle": "Введите свои данные для входа",
+    "login_subtitle": "Студенты и сотрудники входят через аккаунт HEMIS",
     "login_btn": "Войти",
     "register_title": "Регистрация",
     "register_heading": "Новый аккаунт",
@@ -344,7 +344,7 @@
     "or_email_admin": "или как админ/сотрудник",
     "with_oneid": "Войти через OneID",
     "with_hemis": "Войти через HEMIS",
-    "hemis_recommended": "Рекомендуется для студентов и преподавателей",
+    "hemis_recommended": "Сотрудники и преподаватели входят через портал HEMIS",
     "sso_side_desc": "Вы авторизованы в портале HEMIS. Подождите, пока ваш аккаунт связывается с LMS.",
     "sso_callback_title": "Подключение через HEMIS",
     "sso_callback_subtitle": "Проверяем вашу HEMIS-сессию.",
@@ -456,7 +456,10 @@
     "verify_ok_body": "Ваш email успешно подтверждён.",
     "verify_error": "Подтверждение не удалось",
     "btn_goto_dashboard": "Главная",
-    "btn_goto_login": "На страницу входа"
+    "btn_goto_login": "На страницу входа",
+    "admin_login_toggle": "Войти как администратор",
+    "admin_login_hide": "Скрыть вход администратора",
+    "hemis_oauth_hint": "Выберите студент или сотрудник — войдите на странице HEMIS и вернётесь в LMS"
   },
   "admin_auth": {
     "breadcrumb": "Вход администратора",

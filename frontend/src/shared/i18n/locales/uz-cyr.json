@@ -328,7 +328,7 @@
   "auth": {
     "login_title": "Тизимга кириш",
     "login_welcome": "Хуш келибсиз",
-    "login_subtitle": "Ҳисобингизга кириш учун маълумотларингизни киритинг",
+    "login_subtitle": "Талаба ва ходимлар HEMIS ҳисоби орқали киради",
     "login_btn": "Кириш",
     "register_title": "Рўйхатдан ўтиш",
     "register_heading": "Янги аккаунт",
@@ -344,7 +344,7 @@
     "or_email_admin": "ёки админ/ходим сифатида",
     "with_oneid": "OneID орқали кириш",
     "with_hemis": "HEMIS орқали кириш",
-    "hemis_recommended": "Талабалар ва ўқитувчилар учун тавсия этилади",
+    "hemis_recommended": "Ходим ва педагоглар HEMIS портали орқали киради",
     "sso_side_desc": "HEMIS порталида логин бўлгансиз. Ҳисобингизни LMS билан боғлаш учун бир оз кутинг.",
     "sso_callback_title": "HEMIS билан уланмоқда",
     "sso_callback_subtitle": "Сизнинг HEMIS сессиянгиз текширилмоқда.",
@@ -456,7 +456,10 @@
     "verify_ok_body": "Email манзилингиз муваффақиятли тасдиқланди.",
     "verify_error": "Тасдиқлаш муваффақиятсиз",
     "btn_goto_dashboard": "Dashboard",
-    "btn_goto_login": "Кириш саҳифасига"
+    "btn_goto_login": "Кириш саҳифасига",
+    "admin_login_toggle": "Администратор сифатида кириш",
+    "admin_login_hide": "Администратор киришини ёпиш",
+    "hemis_oauth_hint": "Талаба ёки ходимни танланг — HEMIS саҳифасида кириб, LMS'га қайтасиз"
   },
   "admin_auth": {
     "breadcrumb": "Администратор кириш",

@@ -328,7 +328,7 @@
   "auth": {
     "login_title": "Sign in",
     "login_welcome": "Welcome",
-    "login_subtitle": "Enter your credentials to sign in",
+    "login_subtitle": "Students and staff sign in with their HEMIS account",
     "login_btn": "Sign in",
     "register_title": "Register",
     "register_heading": "New account",
@@ -344,7 +344,7 @@
     "or_email_admin": "or as admin/staff",
     "with_oneid": "Sign in with OneID",
     "with_hemis": "Sign in with HEMIS",
-    "hemis_recommended": "Recommended for students and teachers",
+    "hemis_recommended": "Staff and teachers sign in via the HEMIS portal",
     "sso_side_desc": "You are signed in to HEMIS portal. Hold on while we link your account to the LMS.",
     "sso_callback_title": "Connecting via HEMIS",
     "sso_callback_subtitle": "Verifying your HEMIS session.",
@@ -456,7 +456,10 @@
     "verify_ok_body": "Your email has been successfully verified.",
     "verify_error": "Verification failed",
     "btn_goto_dashboard": "Dashboard",
-    "btn_goto_login": "Login page"
+    "btn_goto_login": "Login page",
+    "admin_login_toggle": "Sign in as administrator",
+    "admin_login_hide": "Hide administrator sign-in",
+    "hemis_oauth_hint": "Choose student or staff — sign in on the HEMIS page and you'll return to the LMS"
   },
   "admin_auth": {
     "breadcrumb": "Administrator login",
