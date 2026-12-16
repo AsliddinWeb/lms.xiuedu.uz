@@ -44,17 +44,41 @@ export const hemisApi = {
   },
 
   // Phase 10f — manual data sync trigger (admin only)
+  /**
+   * HEMIS -> LMS sync. `all`, `students`, `employees` doim fon rejimida
+   * ishlaydi (status: 'started' | 'busy') — natija jurnalda ko'rinadi.
+   */
   async runSync(
-    entity: 'students' | 'employees' | 'departments' | 'groups' | 'all',
-  ): Promise<{
-    log_id: number
-    sync_type: string
-    status: string
-    upserted: number
-    failed: number
-    total: number
-    last_error: string | null
-  }> {
-    return (await apiClient.post(`/hemis/sync/${entity}`)).data
+    entity: HemisSyncEntity,
+    opts: { incremental?: boolean } = {},
+  ): Promise<HemisSyncResult> {
+    return (
+      await apiClient.post(`/hemis/sync/${entity}`, null, {
+        params: opts.incremental ? { incremental: true } : undefined,
+      })
+    ).data
   },
+}
+
+export type HemisSyncEntity =
+  | 'classifiers'
+  | 'departments'
+  | 'specialties'
+  | 'groups'
+  | 'curricula'
+  | 'semesters'
+  | 'subjects'
+  | 'students'
+  | 'employees'
+  | 'all'
+
+export interface HemisSyncResult {
+  log_id: number | null
+  sync_type: string
+  /** success | partial | failed | skipped | started (fon) | busy (boshqa sync ketmoqda) */
+  status: string
+  upserted: number
+  failed: number
+  total: number
+  last_error: string | null
 }

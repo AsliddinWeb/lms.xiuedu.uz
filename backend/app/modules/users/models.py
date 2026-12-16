@@ -13,6 +13,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
+    SmallInteger,
     String,
     Text,
     text,
@@ -66,9 +68,19 @@ class User(Base, IDMixin, TimestampMixin, SoftDeleteMixin):
     # ========================================================================
     # Phase 10b — HEMIS identity (talaba/o'qituvchi uchun)
     # ========================================================================
-    # HEMIS primary ID — Student/Employee `id` field. Unique per OTM.
+    # HEMIS talaba ID — Student `id` field. FAQAT talabalar uchun.
+    # (HEMIS'da talaba va xodim ID'lari alohida ketma-ketlik — bir xil son
+    # bo'lishi mumkin, shu sabab xodimlar `hemis_employee_id`da saqlanadi.)
     hemis_id: Mapped[int | None] = mapped_column(
         BigInteger, unique=True, index=True, nullable=True
+    )
+    # HEMIS xodim ID — EmployeeMeta `id` (pedagog/hodim).
+    hemis_employee_id: Mapped[int | None] = mapped_column(
+        BigInteger, unique=True, index=True, nullable=True
+    )
+    # HEMIS xodim tabel raqami — EmployeeMeta `employee_id_number` (OAuth'da ham keladi)
+    employee_id_number: Mapped[str | None] = mapped_column(
+        String(30), unique=True, index=True, nullable=True
     )
     # HEMIS API auth login field. Student'da `student_id_number`, employee'da xodim login.
     hemis_login: Mapped[str | None] = mapped_column(
@@ -89,13 +101,38 @@ class User(Base, IDMixin, TimestampMixin, SoftDeleteMixin):
         index=True,
         nullable=True,
     )
+    faculty_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("faculties.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    specialty_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("specialties.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
     current_semester_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # 'fulltime' | 'parttime' | 'evening' | 'distance' — HEMIS educationForm.code
+    # Kurs (1..7) — HEMIS level.code '11' -> 1, '12' -> 2, ...
+    course_level: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # HEMIS klassifikator kodlari (nomlari `hemis_classifiers` jadvalida)
+    # educationForm: '11' kunduzgi, '12' sirtqi, '13' kechki, ...
     education_form: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # 'contract' | 'grand' | 'state' — HEMIS paymentForm.code
+    # educationType: '11' bakalavr, '12' magistr, ...
+    education_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # paymentForm: '11' davlat granti, '12' to'lov-kontrakt
     payment_form: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # 'active' | 'academic_leave' | 'graduated' | 'expelled' — HEMIS studentStatus.code
+    # studentStatus: '11' o'qimoqda, ...
     student_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    student_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # O'quv yili kodi ('2025') va o'quv reja (HEMIS curriculum id)
+    education_year: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    curriculum_hemis_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Akademik ko'rsatkichlar (HEMIS StudentMeta)
+    avg_gpa: Mapped[float | None] = mapped_column(Numeric(4, 2), nullable=True)
+    avg_grade: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    total_credit: Mapped[float | None] = mapped_column(Numeric(6, 1), nullable=True)
 
     # ========================================================================
     # O'qituvchi/xodim-only fields (HEMIS Employee'dan)
@@ -106,6 +143,24 @@ class User(Base, IDMixin, TimestampMixin, SoftDeleteMixin):
     employment_form: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # '1.0' | '0.5' | '0.25' — HEMIS employmentStaff
     employment_staff: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    employee_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    employee_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Kafedra (xodim biriktirilgan bo'linma)
+    department_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    # Ishga kirgan / o'qishga kirgan yil
+    year_of_enter: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # Mehnat shartnomasi va buyruq (HEMIS EmployeeMeta)
+    contract_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    contract_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    decree_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    decree_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Xodim mutaxassisligi (HEMIS erkin matn)
+    staff_specialty: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
     # Relationships (string refs to avoid import cycles)
     profile: Mapped["Profile | None"] = relationship(  # type: ignore[name-defined]
@@ -157,12 +212,16 @@ class Profile(Base, TimestampMixin):
     birthdate: Mapped[date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str | None] = mapped_column(String(10), nullable=True)
     nationality: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Fuqarolik (HEMIS citizenship) — millatdan farqli
+    citizenship: Mapped[str | None] = mapped_column(String(100), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Phase 10b — manzil ierarxiyasi (HEMIS Classifier code)
     country: Mapped[str | None] = mapped_column(String(50), nullable=True)
     region: Mapped[str | None] = mapped_column(String(100), nullable=True)
     district: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Hudud turi (HEMIS terrain: shahar/qishloq)
+    terrain: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     # Phase 10b — ijtimoiy klassifikatsiyalar
     social_category: Mapped[str | None] = mapped_column(String(50), nullable=True)

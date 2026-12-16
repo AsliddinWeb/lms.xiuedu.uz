@@ -96,6 +96,8 @@ class UserListItem(BaseModel):
 
 class UserDetail(UserListItem):
     permissions: list[str] = Field(default_factory=list)
+    # HEMIS akademik/kadrlar bloki (faqat tafsilot endpoint'ida to'ldiriladi)
+    academic: "HemisAcademicInfo | None" = None
 
 
 class PaginatedUsers(BaseModel):
@@ -128,6 +130,8 @@ class ProfilePublic(BaseModel):
     country: str | None = None
     region: str | None = None
     district: str | None = None
+    terrain: str | None = None
+    citizenship: str | None = None
 
     # Phase 10b — ijtimoiy klassifikatsiya
     social_category: str | None = None
@@ -183,6 +187,8 @@ class MeResponse(BaseModel):
     roles: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
     profile: ProfilePublic | None = None
+    # HEMIS akademik/kadrlar ma'lumotlari (nomlar bilan)
+    academic: "HemisAcademicInfo | None" = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -220,3 +226,9 @@ class MePreferencesRequest(BaseModel):
 
 class AvatarResponse(BaseModel):
     avatar_url: str
+
+
+from app.modules.users.academic_info import HemisAcademicInfo  # noqa: E402
+
+UserDetail.model_rebuild()
+MeResponse.model_rebuild()

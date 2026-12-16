@@ -938,19 +938,22 @@ async def retry_hemis_sync(
 async def hemis_data_sync(
     entity: str,
     db: DbSession,
+    redis: RedisClient,
+    background: bool = False,
+    incremental: bool = False,
     _u: User = Depends(require_permission("platform.*")),
 ) -> dict:
     """HEMIS data sync (admin trigger).
 
-    `entity` qiymatlari:
-        - `students`   → /v1/data/student-list → User+Profile upsert
-        - `employees`  → /v1/data/employee-list → User upsert
-        - `departments` → /v1/data/department-list → Faculty upsert
-        - `groups`     → /v1/data/group-list → AcademicGroup upsert
-        - `all`        → barchasini ketma-ket (departments → groups → students → employees)
+    `entity`: classifiers, departments, specialties, groups, curricula,
+    semesters, subjects, students, employees yoki `all`.
 
-    `HEMIS_SYNC_ENABLED=False` bo'lsa, log 'skipped' bilan yoziladi (real HTTP yo'q).
+    `background=true` (yoki `all`/`students`/`employees` — katta hajm) —
+    sync fon rejimida boshlanadi va darhol `{"status": "started"}` qaytadi;
+    natija HEMIS sync jurnalida ko'rinadi. Bir vaqtda faqat bitta sync
+    (Redis lock) — band bo'lsa `{"status": "busy"}`.
     """
+    from app.integrations.hemis import scheduler
     from app.integrations.hemis.data_sync import SUPPORTED_SYNC_TYPES, run_sync
 
     if entity not in {*SUPPORTED_SYNC_TYPES, "all"}:
@@ -960,7 +963,15 @@ async def hemis_data_sync(
             f"{', '.join((*SUPPORTED_SYNC_TYPES, 'all'))}"
         )
 
-    result = await run_sync(db, entity)
+    empty = {"log_id": None, "sync_type": entity, "upserted": 0, "failed": 0,
+             "total": 0, "last_error": None}
+    if background or entity in ("all", "students", "employees"):
+        started = await scheduler.start_background(redis, entity, incremental=incremental)
+        return {**empty, "status": "started" if started else "busy"}
+
+    if await scheduler.is_running(redis):
+        return {**empty, "status": "busy"}
+    result = await run_sync(db, entity, incremental=incremental)
     await db.commit()
     return dict(result)
 

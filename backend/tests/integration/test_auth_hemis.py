@@ -102,6 +102,18 @@ async def clean_hemis_users(monkeypatch):
         )
         await db.commit()
 
+    # Stub faqat real rejimda chaqiriladi (mock rejim HTTP'ga umuman chiqmaydi)
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "HEMIS_MODE", "real", raising=False)
+    monkeypatch.setattr(settings, "HEMIS_API_URL", "https://hemis.test/rest", raising=False)
+
+    # Brute-force throttle oldingi testlardan qolmasin
+    from app.core.redis import redis_client
+
+    async for key in redis_client.scan_iter("*hemis-*"):
+        await redis_client.delete(key)
+
     # HEMIS HTTP'ni mock qilamiz
     stub = HemisStub()
     transport = httpx.MockTransport(stub)

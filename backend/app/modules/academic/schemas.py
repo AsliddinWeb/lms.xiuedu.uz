@@ -101,6 +101,9 @@ class FacultyPublic(BaseModel):
     short_name: str | None
     dean_id: int | None
     is_active: bool
+    hemis_id: int | None = None
+    hemis_code: str | None = None
+    hemis_last_synced_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -133,6 +136,9 @@ class DepartmentPublic(BaseModel):
     name: str
     head_id: int | None
     is_active: bool
+    hemis_id: int | None = None
+    hemis_code: str | None = None
+    hemis_last_synced_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -185,7 +191,8 @@ class SpecialtyUpdateRequest(BaseModel):
 
 class SpecialtyPublic(BaseModel):
     id: int
-    department_id: int
+    department_id: int | None
+    faculty_id: int | None = None
     code: str
     name: str
     level: str
@@ -195,6 +202,10 @@ class SpecialtyPublic(BaseModel):
     distance_enabled: bool
     annual_quota: int | None
     is_active: bool
+    hemis_id: int | None = None
+    hemis_code: str | None = None
+    education_type: str | None = None
+    hemis_last_synced_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -237,7 +248,7 @@ class SubjectUpdateRequest(BaseModel):
 
 class SubjectPublic(BaseModel):
     id: int
-    department_id: int
+    department_id: int | None
     code: str
     name: str
     short_name: str | None
@@ -250,6 +261,11 @@ class SubjectPublic(BaseModel):
     language: str
     prerequisite_ids: list[int] = Field(default_factory=list)
     is_active: bool
+    hemis_id: int | None = None
+    hemis_code: str | None = None
+    subject_group: str | None = None
+    education_type: str | None = None
+    hemis_last_synced_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -319,6 +335,16 @@ class CurriculumPublic(BaseModel):
     is_active: bool
     approved_by: int | None
     approved_at: datetime | None
+    hemis_id: int | None = None
+    faculty_id: int | None = None
+    education_type: str | None = None
+    education_form: str | None = None
+    education_year: str | None = None
+    marking_system: str | None = None
+    semester_count: int | None = None
+    education_period: int | None = None
+    is_accepted: bool = False
+    hemis_last_synced_at: datetime | None = None
     created_at: datetime
     subjects: list[CurriculumSubjectPublic] = Field(default_factory=list)
 

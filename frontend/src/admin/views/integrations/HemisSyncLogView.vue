@@ -18,7 +18,7 @@ import UiEmptyState from '@shared/components/ui/UiEmptyState.vue'
 import UiSelect from '@shared/components/ui/UiSelect.vue'
 import UiSkeleton from '@shared/components/ui/UiSkeleton.vue'
 import UiStatCard from '@shared/components/ui/UiStatCard.vue'
-import { hemisApi, type HemisSyncLogItem } from '@shared/api/hemis'
+import { hemisApi, type HemisSyncEntity, type HemisSyncLogItem } from '@shared/api/hemis'
 import { extractErrorMessage } from '@shared/api/client'
 import { confirm } from '@shared/composables/useConfirm'
 import { toast } from '@shared/composables/useToast'
@@ -47,26 +47,43 @@ async function loadStats() {
   stats.value = { total: tot, success: suc, failed: fail, skipped: skip }
 }
 
+// Sync turlari — bog'liqlik tartibida (backend SYNC_ORDER bilan bir xil)
+const SYNC_ENTITIES: Exclude<HemisSyncEntity, 'all'>[] = [
+  'classifiers', 'departments', 'specialties', 'groups', 'curricula',
+  'semesters', 'subjects', 'students', 'employees',
+]
+// entity -> hemis_sync_log.sync_type
+const ENTITY_LOG_TYPE: Record<string, string> = {
+  classifiers: 'classifier_list', departments: 'department_list',
+  specialties: 'specialty_list', groups: 'group_list', curricula: 'curriculum_list',
+  semesters: 'semester_list', subjects: 'subject_list', students: 'student_list',
+  employees: 'employee_list',
+}
+
 const typeOptions = computed(() => [
   { value: '', label: t('hemis_log.all_types') },
-  { value: 'students', label: t('hemis_log.sync_entity_students') },
-  { value: 'employees', label: t('hemis_log.sync_entity_employees') },
-  { value: 'departments', label: t('hemis_log.sync_entity_departments') },
-  { value: 'groups', label: t('hemis_log.sync_entity_groups') },
+  ...SYNC_ENTITIES.map((e) => ({
+    value: ENTITY_LOG_TYPE[e],
+    label: t(`hemis_log.sync_entity_${e}`),
+  })),
   { value: 'exam_grades', label: t('hemis_log.type_exam_grades') },
   { value: 'schedule_pull', label: t('hemis_log.type_schedule_pull') },
 ])
 
 // sync_type / status -> i18n label
 const SYNC_TYPE_KEY: Record<string, string> = {
-  students: 'sync_entity_students', employees: 'sync_entity_employees',
-  departments: 'sync_entity_departments', groups: 'sync_entity_groups',
   exam_grades: 'type_exam_grades', schedule_pull: 'type_schedule_pull',
+  ...Object.fromEntries(
+    SYNC_ENTITIES.flatMap((e) => [
+      [e, `sync_entity_${e}`],
+      [ENTITY_LOG_TYPE[e], `sync_entity_${e}`],
+    ]),
+  ),
 }
 function syncTypeLabel(v: string): string {
   return SYNC_TYPE_KEY[v] ? t(`hemis_log.${SYNC_TYPE_KEY[v]}`) : v
 }
-const KNOWN_STATUS = ['pending', 'retrying', 'success', 'failed', 'skipped']
+const KNOWN_STATUS = ['pending', 'retrying', 'success', 'partial', 'failed', 'skipped']
 function statusLabel(s: string): string {
   return KNOWN_STATUS.includes(s) ? t(`hemis_log.status_${s}`) : s
 }
@@ -160,17 +177,24 @@ async function retry(item: HemisSyncLogItem) {
 
 // Phase 10f — manual sync triggers
 const syncing = ref<string | null>(null)
-async function triggerSync(entity: 'students' | 'employees' | 'departments' | 'groups' | 'all') {
+async function triggerSync(entity: HemisSyncEntity) {
   syncing.value = entity
   try {
-    const result = await hemisApi.runSync(entity)
-    if (result.status === 'success') {
+    const result = await hemisApi.runSync(entity, { incremental: entity === 'students' })
+    if (result.status === 'started') {
+      toast.success(t('hemis_log.sync_started'))
+    } else if (result.status === 'busy') {
+      toast.warning(t('hemis_log.sync_busy'))
+    } else if (result.status === 'success' || result.status === 'partial') {
       toast.success(
         t('hemis_log.sync_success', {
           n: result.upserted,
           entity: t(`hemis_log.sync_entity_${entity}`),
         }),
       )
+      if (result.status === 'partial') {
+        toast.warning(t('hemis_log.sync_failed', { error: result.last_error ?? '' }))
+      }
     } else if (result.status === 'skipped') {
       toast.warning(t('hemis_log.sync_skipped'))
     } else {
@@ -223,40 +247,15 @@ async function triggerSync(entity: 'students' | 'employees' | 'departments' | 'g
           {{ t('hemis_log.sync_all') }}
         </UiButton>
         <UiButton
+          v-for="e in SYNC_ENTITIES"
+          :key="e"
           variant="outline"
           size="sm"
-          :loading="syncing === 'departments'"
+          :loading="syncing === e"
           :disabled="syncing !== null"
-          @click="triggerSync('departments')"
+          @click="triggerSync(e)"
         >
-          {{ t('hemis_log.sync_entity_departments') }}
-        </UiButton>
-        <UiButton
-          variant="outline"
-          size="sm"
-          :loading="syncing === 'groups'"
-          :disabled="syncing !== null"
-          @click="triggerSync('groups')"
-        >
-          {{ t('hemis_log.sync_entity_groups') }}
-        </UiButton>
-        <UiButton
-          variant="outline"
-          size="sm"
-          :loading="syncing === 'students'"
-          :disabled="syncing !== null"
-          @click="triggerSync('students')"
-        >
-          {{ t('hemis_log.sync_entity_students') }}
-        </UiButton>
-        <UiButton
-          variant="outline"
-          size="sm"
-          :loading="syncing === 'employees'"
-          :disabled="syncing !== null"
-          @click="triggerSync('employees')"
-        >
-          {{ t('hemis_log.sync_entity_employees') }}
+          {{ t(`hemis_log.sync_entity_${e}`) }}
         </UiButton>
       </div>
     </div>

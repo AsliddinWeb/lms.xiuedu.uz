@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 # ============================================================================
 # Auth
 # ============================================================================
@@ -101,12 +100,18 @@ def mock_account_me(token: str) -> dict[str, Any]:
                 "current": True,
                 "education_year": {"code": "2026-2027", "name": "2026-2027", "current": True},
             },
-            "specialty": {"code": "60611100", "name": "Kompyuter ilmlari"},
-            "level": {"code": "bachelor", "name": "Bakalavr"},
-            "educationForm": {"code": "full_time", "name": "Kunduzgi"},
-            "educationType": {"code": "regular", "name": "Standart"},
-            "paymentForm": {"code": "contract", "name": "Shartnoma"},
-            "studentStatus": {"code": "active", "name": "Talaba"},
+            "specialty": {"id": 7, "code": "60611100", "name": "Kompyuter ilmlari"},
+            # Real HEMIS formati: level = kurs (11 -> 1-kurs, 14 -> 4-kurs)
+            "level": {"code": "14", "name": "4-kurs"},
+            "educationForm": {"code": "11", "name": "Kunduzgi"},
+            "educationType": {"code": "11", "name": "Bakalavr"},
+            "paymentForm": {"code": "12", "name": "To'lov-shartnoma"},
+            "studentStatus": {"code": "11", "name": "O'qimoqda"},
+            "studentType": {"code": "11", "name": "Oddiy"},
+            "educationYear": {"code": "2026", "name": "2026-2027", "current": True},
+            "avg_gpa": "3.72",
+            "avg_grade": "86.4",
+            "total_credit": "180",
             "country": {"code": "UZ", "name": "O'zbekiston"},
             "province": {"code": "10", "name": "Toshkent shahri"},
             "district": {"code": "1004", "name": "Yashnobod tumani"},
@@ -252,20 +257,27 @@ def mock_employee_list(token: str, page: int = 1, limit: int = 100, type_: str =
             "items": [
                 {
                     "id": 7001,
-                    "name": "Karimov Bobur Anvarovich",
+                    "employee_id_number": "3011911001",
+                    "full_name": "Karimov Bobur Anvarovich",
                     "first_name": "Bobur",
                     "second_name": "Karimov",
                     "third_name": "Anvarovich",
                     "passport_pin": "98765432109876",
                     "email": "b.karimov@xiuedu.uz",
                     "phone": "+998901112233",
-                    "gender": "M",
-                    "department": {"id": 11, "code": "ATM", "name": "Axborot Texnologiyalari va Matematika"},
-                    "staffPosition": {"code": "teacher", "name": "O'qituvchi"},
-                    "employmentForm": {"code": "primary", "name": "Asosiy"},
-                    "employmentStaff": {"code": "1.0", "name": "1.0 stavka"},
-                    "academicDegree": {"code": "phd", "name": "PhD"},
-                    "academicTitle": {"code": "dotsent", "name": "Dotsent"},
+                    "gender": {"code": "11", "name": "Erkak"},
+                    "year_of_enter": "2015",
+                    "department": _MOCK_KAFEDRA,
+                    "staffPosition": {"code": "13", "name": "Dotsent"},
+                    "employmentForm": {"code": "11", "name": "Asosiy"},
+                    "employmentStaff": {"code": "11", "name": "1.0 stavka"},
+                    "employeeStatus": {"code": "11", "name": "Ishlamoqda"},
+                    "employeeType": {"code": "12", "name": "O'qituvchi"},
+                    "academicDegree": {"code": "12", "name": "PhD"},
+                    "academicRank": {"code": "12", "name": "Dotsent"},
+                    "contract_number": "45-K",
+                    "contract_date": 1661990400,
+                    "active": True,
                 }
             ],
             "pagination": {"page": page, "limit": limit, "total": 1, "pageCount": 1},
@@ -273,54 +285,180 @@ def mock_employee_list(token: str, page: int = 1, limit: int = 100, type_: str =
     }
 
 
-def mock_department_list(token: str) -> dict[str, Any]:
+def _paged(items: list[dict[str, Any]], page: int = 1, limit: int = 200) -> dict[str, Any]:
+    """Real HEMIS Backend API konverti: data = {items, pagination}."""
     return {
         "success": True,
         "code": 200,
-        "data": [
-            {
-                "id": 11,
-                "code": "ATM",
-                "name": "Axborot Texnologiyalari va Matematika",
-                "parent": 1,
-                "active": True,
-                "structureType": {"code": "faculty", "name": "Fakultet"},
-                "localityType": {"code": "city", "name": "Shahar"},
-            }
-        ],
+        "data": {
+            "items": items,
+            "pagination": {
+                "totalCount": len(items),
+                "pageSize": limit,
+                "pageCount": 1,
+                "page": page,
+            },
+        },
     }
 
 
-def mock_group_list(token: str) -> dict[str, Any]:
-    return {
-        "success": True,
-        "code": 200,
-        "data": [
+_MOCK_FACULTY = {
+    "id": 11,
+    "code": "ATM",
+    "name": "Axborot Texnologiyalari va Matematika",
+    "parent": None,
+    "active": True,
+    "structureType": {"code": "11", "name": "Fakultet"},
+    "localityType": {"code": "11", "name": "Mahalliy"},
+}
+
+_MOCK_KAFEDRA = {
+    "id": 21,
+    "code": "DI",
+    "name": "Dasturiy injiniring kafedrasi",
+    "parent": 11,
+    "active": True,
+    "structureType": {"code": "12", "name": "Kafedra"},
+    "localityType": {"code": "11", "name": "Mahalliy"},
+}
+
+_MOCK_SPECIALTY = {"id": 7, "code": "60611100", "name": "Kompyuter ilmlari va dasturlash texnologiyalari"}
+
+
+def mock_department_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    rektorat = {
+        "id": 1,
+        "code": "R",
+        "name": "Rektorat",
+        "parent": None,
+        "active": True,
+        "structureType": {"code": "16", "name": "Boshqarma"},
+        "localityType": {"code": "11", "name": "Mahalliy"},
+    }
+    return _paged([rektorat, _MOCK_FACULTY, _MOCK_KAFEDRA], page, limit)
+
+
+def mock_specialty_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    return _paged(
+        [
+            {
+                **_MOCK_SPECIALTY,
+                "department": _MOCK_FACULTY,
+                "educationType": {"code": "11", "name": "Bakalavr"},
+                "localityType": {"code": "11", "name": "Mahalliy"},
+            }
+        ],
+        page,
+        limit,
+    )
+
+
+def mock_group_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    return _paged(
+        [
             {
                 "id": 5001,
                 "name": "ATM-21-1",
                 "educationLang": {"code": "uz", "name": "O'zbek"},
-                "department": 11,
-                "specialty": "60611100",
+                "educationForm": {"code": "11", "name": "Kunduzgi"},
+                "educationType": {"code": "11", "name": "Bakalavr"},
+                "department": _MOCK_FACULTY,
+                "specialty": _MOCK_SPECIALTY,
+                "_curriculum": 3001,
+                "active": True,
             }
         ],
-    }
+        page,
+        limit,
+    )
 
 
-def mock_curriculum_list(token: str) -> dict[str, Any]:
-    return {
-        "success": True,
-        "code": 200,
-        "data": [
+def mock_curriculum_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    return _paged(
+        [
             {
                 "id": 3001,
-                "name": "Kompyuter ilmlari (2026)",
-                "specialty": {"code": "60611100", "name": "Kompyuter ilmlari"},
-                "validFrom": "2026-09-01",
-                "totalCredits": 240,
+                "name": "Kompyuter ilmlari (2021)",
+                "specialty": _MOCK_SPECIALTY,
+                "department": _MOCK_FACULTY,
+                "educationType": {"code": "11", "name": "Bakalavr"},
+                "educationForm": {"code": "11", "name": "Kunduzgi"},
+                "educationYear": {"code": "2021", "name": "2021-2022", "current": False},
+                "markingSystem": {"code": "11", "name": "5 baholik"},
+                "semester_count": 8,
+                "education_period": 4,
+                "accepted": True,
+                "active": True,
             }
         ],
-    }
+        page,
+        limit,
+    )
+
+
+def mock_semester_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    return _paged(
+        [
+            {
+                "id": 9007,
+                "code": "17",
+                "name": "7-semestr",
+                "_curriculum": 3001,
+                "current": True,
+                "educationYear": {"code": "2025", "name": "2025-2026"},
+                "level": {"code": "14", "name": "4-kurs"},
+                "weeks": [
+                    {"start_date": 1757289600, "end_date": 1757808000},
+                    {"start_date": 1767225600, "end_date": 1767744000},
+                ],
+            }
+        ],
+        page,
+        limit,
+    )
+
+
+def mock_subject_meta_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    return _paged(
+        [
+            {
+                "id": 2001,
+                "code": "DS401",
+                "name": "Ma'lumotlar tuzilmasi va algoritmlar",
+                "active": True,
+                "subjectGroup": {"code": "MTM", "name": "Mutaxassislik fanlari"},
+                "educationType": {"code": "11", "name": "Bakalavr"},
+            }
+        ],
+        page,
+        limit,
+    )
+
+
+def mock_classifier_list(token: str, page: int = 1, limit: int = 200) -> dict[str, Any]:
+    return _paged(
+        [
+            {
+                "classifier": "h_education_form",
+                "name": "Ta'lim shakli",
+                "options": [
+                    {"code": "11", "name": "Kunduzgi"},
+                    {"code": "12", "name": "Sirtqi"},
+                    {"code": "13", "name": "Kechki"},
+                ],
+            },
+            {
+                "classifier": "h_payment_form",
+                "name": "To'lov shakli",
+                "options": [
+                    {"code": "11", "name": "Davlat granti"},
+                    {"code": "12", "name": "To'lov-kontrakt"},
+                ],
+            },
+        ],
+        page,
+        limit,
+    )
 
 
 # ============================================================================
@@ -365,9 +503,17 @@ def mock_tutor_profile(token: str) -> dict[str, Any]:
         "success": True,
         "code": 200,
         "data": {
-            "id": 7001,
-            "name": "Karimov Bobur Anvarovich",
-            "department": {"code": "ATM", "name": "ATM Fakulteti"},
+            # Tutor.id — HEMIS akkaunt ID; xodim identifikatori `employee`da
+            "id": 501,
+            "login": "bkarimov",
+            "full_name": "Karimov Bobur Anvarovich",
+            "email": "b.karimov@xiuedu.uz",
+            "employee": {
+                "id": 7001,
+                "employee_id_number": "3011911001",
+                "full_name": "Karimov Bobur Anvarovich",
+            },
+            "department": {"id": 21, "code": "DI", "name": "Dasturiy injiniring kafedrasi"},
             "academicDegree": {"code": "phd", "name": "PhD"},
         },
     }

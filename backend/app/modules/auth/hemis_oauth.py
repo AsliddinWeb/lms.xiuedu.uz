@@ -97,9 +97,11 @@ def build_authorize_url(role: OAuthRole, state: str) -> str:
         raise ValidationError(
             "HEMIS_OAUTH_CLIENT_ID yoki HEMIS_OAUTH_REDIRECT_URI sozlanmagan"
         )
+    # client_secret bu yerda BO'LMAYDI: authorize URL brauzerga (va HEMIS
+    # loglariga, Referer'ga) chiqadi. Secret faqat server-to-server
+    # token almashinuvida (`exchange_code`) yuboriladi.
     payload = {
         "client_id": settings.HEMIS_OAUTH_CLIENT_ID,
-        "client_secret": settings.HEMIS_OAUTH_CLIENT_SECRET,
         "redirect_uri": settings.HEMIS_OAUTH_REDIRECT_URI,
         "response_type": "code",
         "state": state,
@@ -198,11 +200,17 @@ async def login_via_oauth(
     from datetime import UTC, datetime
 
     from app.modules.auth.hemis_login import (
+        _assert_active,
         _ensure_student_role,
         _ensure_teacher_role,
     )
     from app.modules.auth.service import AuthService
-    from app.modules.users.hemis_sync import upsert_employee, upsert_student
+    from app.modules.users.hemis_sync import (
+        oauth_userinfo_to_employee,
+        oauth_userinfo_to_student,
+        upsert_employee,
+        upsert_student,
+    )
 
     role = await consume_state(redis, state)
 
@@ -211,10 +219,12 @@ async def login_via_oauth(
     user_data = await fetch_userinfo(role, access_token)
 
     if role == "student":
-        user = await upsert_student(db, user_data)
+        user = await upsert_student(db, oauth_userinfo_to_student(user_data))
+        _assert_active(user)
         await _ensure_student_role(db, user)
     else:
-        user = await upsert_employee(db, user_data)
+        user = await upsert_employee(db, oauth_userinfo_to_employee(user_data))
+        _assert_active(user)
         await _ensure_teacher_role(db, user)
 
     user.last_login_at = datetime.now(UTC)

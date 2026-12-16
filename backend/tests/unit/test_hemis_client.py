@@ -15,7 +15,6 @@ from app.integrations.hemis.client import (
     HemisError,
 )
 
-
 # ==== Auth ====
 
 
@@ -170,28 +169,60 @@ async def test_employee_list():
     assert len(r["items"]) >= 1
     emp = r["items"][0]
     assert emp["staffPosition"]["code"]
-    assert emp["department"]["code"] == "ATM"
+    assert emp["employee_id_number"]
+    assert emp["department"]["structureType"]["code"] == "12"
 
 
 @pytest.mark.asyncio
-async def test_department_list():
+async def test_department_list_paginated():
     async with HemisClient(mode="mock") as c:
-        deps = await c.department_list()
-    assert any(d["code"] == "ATM" for d in deps)
+        r = await c.department_list()
+    assert r["pagination"]["pageCount"] == 1
+    assert any(d["code"] == "ATM" for d in r["items"])
 
 
 @pytest.mark.asyncio
-async def test_group_list():
+async def test_group_list_paginated():
     async with HemisClient(mode="mock") as c:
-        groups = await c.group_list()
-    assert any(g["name"] == "ATM-21-1" for g in groups)
+        r = await c.group_list()
+    assert any(g["name"] == "ATM-21-1" for g in r["items"])
 
 
 @pytest.mark.asyncio
-async def test_curriculum_list():
+async def test_curriculum_list_paginated():
     async with HemisClient(mode="mock") as c:
-        curs = await c.curriculum_list()
-    assert len(curs) >= 1
+        r = await c.curriculum_list()
+    assert len(r["items"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_new_backend_lists():
+    async with HemisClient(mode="mock") as c:
+        assert (await c.specialty_list())["items"][0]["code"]
+        assert (await c.semester_list())["items"][0]["current"] is True
+        assert (await c.subject_meta_list())["items"][0]["subjectGroup"]
+        assert (await c.classifier_list())["items"][0]["options"]
+
+
+def test_normalize_page_shapes():
+    from app.integrations.hemis.client import normalize_page
+
+    assert normalize_page([{"id": 1}])["items"] == [{"id": 1}]
+    real = {"items": [{"id": 2}], "pagination": [{"page": 1, "pageCount": 3}]}
+    out = normalize_page(real)
+    assert out["items"] == [{"id": 2}]
+    assert out["pagination"]["pageCount"] == 3
+
+
+@pytest.mark.asyncio
+async def test_mock_mode_refused_in_production(monkeypatch):
+    """Ikkinchi himoya qatlami: prod'da mock klient umuman yaratilmaydi."""
+    from app.core.config import settings
+    from app.integrations.hemis.client import HemisError
+
+    monkeypatch.setattr(settings, "APP_ENV", "production", raising=False)
+    with pytest.raises(HemisError):
+        HemisClient(mode="mock")
 
 
 # ==== Tutor API ====
@@ -202,7 +233,8 @@ async def test_tutor_profile():
     async with HemisClient(mode="mock") as c:
         login = await c.tutor_login("tutor1", "pwd123", "captcha")
         prof = await c.tutor_profile(login["token"])
-    assert prof["name"]
+    assert prof["full_name"]
+    assert prof["employee"]["id"] == 7001
     assert prof["department"]["code"]
 
 

@@ -54,6 +54,15 @@ def validate_production_env() -> None:
         issues.append("APP_DEBUG=True production'da yoqilgan")
     if not settings.cors_origins_list:
         issues.append("CORS_ORIGINS bo'sh — frontend ulanolmasligi mumkin")
+    # Xavfsizlik (pentest 2026): HEMIS mock rejimi istalgan login/parolni qabul
+    # qiladi — production'da bu autentifikatsiyani to'liq chetlab o'tish demak.
+    if settings.HEMIS_MODE != "real":
+        issues.append(
+            "HEMIS_MODE=mock production'da taqiqlangan (har qanday parol qabul "
+            "qilinadi) — HEMIS_MODE=real qo'ying"
+        )
+    if settings.CODE_RUNNER_PROVIDER == "mock":
+        warnings.append("CODE_RUNNER_PROVIDER=mock — kod topshiriqlari haqiqiy bajarilmaydi")
 
     # SENTRY_DSN — ixtiyoriy, faqat warning
     if not settings.SENTRY_DSN:

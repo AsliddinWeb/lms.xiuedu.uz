@@ -212,9 +212,12 @@ services:
       SEMESTER: ${SEMESTER:-autumn}
 
       # --- HEMIS ---
+      # Default `real`: mock rejim istalgan parolni qabul qiladi (pentest 2026).
+      HEMIS_MODE: ${HEMIS_MODE:-real}
       HEMIS_API_URL: ${HEMIS_API_URL}
       HEMIS_API_TOKEN: ${HEMIS_API_TOKEN}
       HEMIS_SYNC_ENABLED: ${HEMIS_SYNC_ENABLED:-true}
+      HEMIS_SYNC_INTERVAL_MINUTES: ${HEMIS_SYNC_INTERVAL_MINUTES:-360}
 
       # --- HEMIS OAuth2 (Phase 15) ---
       HEMIS_OAUTH_CLIENT_ID: ${HEMIS_OAUTH_CLIENT_ID}

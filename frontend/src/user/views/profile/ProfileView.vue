@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import HemisAcademicCard from '@shared/components/HemisAcademicCard.vue'
 import UiAlert from '@shared/components/ui/UiAlert.vue'
 import UiAvatarUpload from '@shared/components/ui/UiAvatarUpload.vue'
 import UiBadge from '@shared/components/ui/UiBadge.vue'
@@ -77,7 +78,10 @@ const initials = computed(() => {
     .join('') || '?'
 })
 
-const isHemisAccount = computed(() => !!auth.user?.hemis_id)
+// Talaba (hemis_id) yoki xodim (academic.kind === 'employee') — HEMIS boshqaradi
+const isHemisAccount = computed(
+  () => !!auth.user?.hemis_id || (auth.user?.academic?.kind ?? 'none') !== 'none',
+)
 
 async function load() {
   initialLoading.value = true
@@ -257,6 +261,9 @@ onMounted(load)
         @remove="handleAvatarRemove"
       />
     </UiCard>
+
+    <!-- HEMIS akademik ma'lumotlari (faqat o'qish) -->
+    <HemisAcademicCard :info="auth.user?.academic" />
 
     <!-- Asosiy ma'lumotlar -->
     <UiCard :title="t('profile.card_main')">

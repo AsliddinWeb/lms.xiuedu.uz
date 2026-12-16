@@ -101,6 +101,14 @@ class Settings(BaseSettings):
     HEMIS_TOKEN_CACHE_TTL: int = 600  # 10 daqiqa
     # Phase 10e — SSO callback uchun mavjud bo'lgan HEMIS target code
     HEMIS_SSO_TARGET: str = "lms"
+    # Avtomatik to'liq sync oralig'i (daqiqa). 0 — o'chiq (faqat admin qo'lda).
+    HEMIS_SYNC_INTERVAL_MINUTES: int = 0
+    # Backend API sahifa hajmi (HEMIS maksimal 200)
+    HEMIS_SYNC_PAGE_SIZE: int = 200
+    # HEMIS Department.structureType kodlari: qaysilari fakultet, qaysilari kafedra.
+    # (vergul bilan; boshqa bo'linmalar — bo'lim, markaz — LMS'ga import qilinmaydi)
+    HEMIS_FACULTY_STRUCTURE_TYPES: str = "11"
+    HEMIS_DEPARTMENT_STRUCTURE_TYPES: str = "12"
 
     # ------------------------------------------------------------------
     # Phase 15 — HEMIS OAuth2 (standart authorization code flow)

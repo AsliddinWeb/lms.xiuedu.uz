@@ -29,7 +29,8 @@ from app.integrations.hemis.client import (
     HemisError,
 )
 from app.integrations.hemis.token_cache import HemisTokenCache
-from app.modules.auth.exceptions import AppException
+from app.modules.auth import rate_limit
+from app.modules.auth.exceptions import AccountDisabledError, AppException
 from app.modules.auth.schemas import AuthContext, TokenResponse
 from app.modules.auth.service import DEFAULT_REGISTER_ROLE, AuthService
 from app.modules.rbac.models import Role, UserRole
@@ -49,6 +50,26 @@ class HemisUnreachableError(AppException):
         from fastapi import status
 
         super().__init__(detail, status.HTTP_502_BAD_GATEWAY, "hemis_unreachable")
+
+
+def _throttle_ident(kind: str, login: str) -> str:
+    """Brute-force hisoblagich kaliti — email login bilan to'qnashmasligi uchun prefiks."""
+    return f"hemis-{kind}:{(login or '').strip().lower()}"
+
+
+async def _guard_attempt(redis: Redis, ctx: AuthContext, ident: str) -> None:
+    """IP yoki login bloklangan bo'lsa — 423 (HEMIS'ga so'rov ham yuborilmaydi)."""
+    await rate_limit.assert_not_locked(redis, ip=ctx.ip_address, email=ident)
+
+
+async def _record_failure(redis: Redis, ctx: AuthContext, ident: str) -> None:
+    await rate_limit.record_failed_attempt(redis, ip=ctx.ip_address, email=ident)
+
+
+def _assert_active(user: User) -> None:
+    """Admin bloklagan yoki o'chirilgan akkauntga HEMIS orqali ham kirish yo'q."""
+    if not user.is_active or user.deleted_at is not None:
+        raise AccountDisabledError()
 
 
 async def _ensure_role(db: AsyncSession, user: User, role_code: str) -> None:
@@ -118,12 +139,13 @@ async def login_via_hemis_sso(
     except HemisAuthError as exc:
         # SSO token yaroqsiz/expire (HEMIS 401 qaytarsa)
         raise HemisCredentialsError(
-            f"HEMIS SSO token yaroqsiz yoki muddati o'tgan: {exc}"
+            "HEMIS SSO token yaroqsiz yoki muddati o'tgan"
         ) from exc
     except HemisError as exc:
-        raise HemisUnreachableError(f"HEMIS bilan ulanib bo'lmadi: {exc}") from exc
+        raise HemisUnreachableError() from exc
 
     user = await upsert_student(db, student)
+    _assert_active(user)
     await _ensure_student_role(db, user)
 
     # SSO token cache — keyingi 5 daqiqada qayta validate kerakmas
@@ -163,21 +185,25 @@ async def login_via_hemis(
         db, "hemis.base_url", default=app_settings.HEMIS_API_URL
     )
 
+    ident = _throttle_ident("student", hemis_login)
+    await _guard_attempt(redis, ctx, ident)
+
     try:
         async with HemisClient(base_url=base_url) as client:
             tokens = await client.student_login(hemis_login, hemis_password)
             student = await client.account_me(tokens["token"])
     except HemisAuthError as exc:
-        msg = str(exc)
-        if "HEMIS" not in msg:
-            msg = f"HEMIS rad qildi: {msg}"
-        raise HemisCredentialsError(msg) from exc
+        await _record_failure(redis, ctx, ident)
+        # HEMIS xabarini tashqariga chiqarmaymiz (user enumeration oldini olish)
+        raise HemisCredentialsError() from exc
     except HemisError as exc:
-        raise HemisUnreachableError(f"HEMIS bilan ulanib bo'lmadi: {exc}") from exc
+        raise HemisUnreachableError() from exc
 
     # Phase 10b — upsert_student barcha HEMIS field'larni sync qiladi
     user = await upsert_student(db, student)
+    _assert_active(user)
     await _ensure_student_role(db, user)
+    await rate_limit.reset_attempts(redis, ip=ctx.ip_address, email=ident)
 
     # Phase 10c — HEMIS JWT Redis'ga keyingi sync chaqiruvlari uchun
     cache = HemisTokenCache(redis)
@@ -222,20 +248,23 @@ async def login_via_hemis_tutor(
         db, "hemis.base_url", default=app_settings.HEMIS_API_URL
     )
 
+    ident = _throttle_ident("tutor", tutor_login)
+    await _guard_attempt(redis, ctx, ident)
+
     try:
         async with HemisClient(base_url=base_url) as client:
             tokens = await client.tutor_login(tutor_login, tutor_password, recaptcha)
             profile = await client.tutor_profile(tokens["token"])
     except HemisAuthError as exc:
-        msg = str(exc)
-        if "HEMIS" not in msg:
-            msg = f"HEMIS rad qildi: {msg}"
-        raise HemisCredentialsError(msg) from exc
+        await _record_failure(redis, ctx, ident)
+        raise HemisCredentialsError() from exc
     except HemisError as exc:
-        raise HemisUnreachableError(f"HEMIS bilan ulanib bo'lmadi: {exc}") from exc
+        raise HemisUnreachableError() from exc
 
     user = await upsert_tutor(db, profile)
+    _assert_active(user)
     await _ensure_teacher_role(db, user)
+    await rate_limit.reset_attempts(redis, ip=ctx.ip_address, email=ident)
 
     # Tutor JWT cache — keyingi /tutor/* API chaqiruvlari uchun
     cache = HemisTokenCache(redis)

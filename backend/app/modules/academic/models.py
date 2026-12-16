@@ -65,6 +65,9 @@ class Faculty(Base, IDMixin, TimestampMixin):
     structure_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # 'city' | 'rural' — HEMIS localityType
     locality_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     departments: Mapped[list["Department"]] = relationship(
         "Department", back_populates="faculty", cascade="all, delete-orphan"
@@ -95,6 +98,17 @@ class Department(Base, IDMixin, TimestampMixin):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
+    # HEMIS integratsiya (Department, structureType=kafedra)
+    hemis_id: Mapped[int | None] = mapped_column(
+        Integer, unique=True, index=True, nullable=True
+    )
+    hemis_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    hemis_parent_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    structure_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     faculty: Mapped[Faculty] = relationship("Faculty", back_populates="departments")
     specialties: Mapped[list["Specialty"]] = relationship(
         "Specialty", back_populates="department", cascade="all, delete-orphan"
@@ -116,11 +130,19 @@ class Specialty(Base, IDMixin, TimestampMixin):
 
     __tablename__ = "specialties"
 
-    department_id: Mapped[int] = mapped_column(
+    # HEMIS'da yo'nalish fakultetga biriktiriladi (kafedra emas) — shuning
+    # uchun kafedra ixtiyoriy, fakultet esa alohida saqlanadi.
+    department_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("departments.id", ondelete="RESTRICT"),
         index=True,
-        nullable=False,
+        nullable=True,
+    )
+    faculty_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("faculties.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     code: Mapped[str] = mapped_column(
         String(50), unique=True, index=True, nullable=False
@@ -145,7 +167,20 @@ class Specialty(Base, IDMixin, TimestampMixin):
     annual_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    department: Mapped[Department] = relationship("Department", back_populates="specialties")
+    # HEMIS integratsiya
+    hemis_id: Mapped[int | None] = mapped_column(
+        Integer, unique=True, index=True, nullable=True
+    )
+    # HEMIS educationType kodi ('11' bakalavr, '12' magistr)
+    education_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    locality_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    department: Mapped[Department | None] = relationship(
+        "Department", back_populates="specialties"
+    )
     curricula: Mapped[list["Curriculum"]] = relationship(
         "Curriculum", back_populates="specialty", cascade="all, delete-orphan"
     )
@@ -159,11 +194,12 @@ class Subject(Base, IDMixin, TimestampMixin):
 
     __tablename__ = "subjects"
 
-    department_id: Mapped[int] = mapped_column(
+    # HEMIS fanlar katalogi kafedraga bog'lanmagan bo'lishi mumkin
+    department_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("departments.id", ondelete="RESTRICT"),
         index=True,
-        nullable=False,
+        nullable=True,
     )
     code: Mapped[str] = mapped_column(String(20), unique=True, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -179,7 +215,21 @@ class Subject(Base, IDMixin, TimestampMixin):
     language: Mapped[str] = mapped_column(String(10), default="uz-lat", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    department: Mapped[Department] = relationship("Department", back_populates="subjects")
+    # HEMIS integratsiya (SubjectMeta)
+    hemis_id: Mapped[int | None] = mapped_column(
+        Integer, unique=True, index=True, nullable=True
+    )
+    hemis_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # subjectGroup.code ('SWS', 'MTM', ...) va educationType.code
+    subject_group: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    education_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    department: Mapped[Department | None] = relationship(
+        "Department", back_populates="subjects"
+    )
     prerequisites: Mapped[list["Subject"]] = relationship(
         "Subject",
         secondary="subject_prerequisites",
@@ -238,6 +288,24 @@ class Curriculum(Base, IDMixin, TimestampMixin):
     # Phase 10b — HEMIS sync (Curriculum id)
     hemis_id: Mapped[int | None] = mapped_column(
         Integer, unique=True, nullable=True
+    )
+    faculty_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("faculties.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    # HEMIS Curriculum metama'lumotlari
+    education_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    education_form: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    education_year: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    marking_system: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    semester_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # O'qish muddati (yil)
+    education_period: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_accepted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     specialty: Mapped[Specialty] = relationship("Specialty", back_populates="curricula")
@@ -342,6 +410,9 @@ class AcademicGroup(Base, IDMixin, TimestampMixin):
         nullable=True,
     )
     semester_hemis_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    curriculum_hemis_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    education_form: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    education_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -368,6 +439,11 @@ class AcademicSemester(Base, IDMixin):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     education_year_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     education_year_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    curriculum_hemis_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+    # Kurs darajasi (level.code: '11' -> 1-kurs)
+    level_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     hemis_last_synced_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

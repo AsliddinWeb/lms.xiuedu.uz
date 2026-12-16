@@ -1,28 +1,30 @@
-"""HEMIS data sync — Phase 10f.
+"""HEMIS data sync — HEMIS Backend API (`/v1/data/*`) -> LMS DB.
 
-HEMIS Backend API (`/v1/data/*`) orqali talaba/o'qituvchi/fakultet/guruh
-ma'lumotlarini OTM admin tomonidan toptirib olinadi va bizning DB'ga yoziladi.
-
-Sync turlari:
-    - `sync_students`     — `/v1/data/student-list` → upsert_student
-    - `sync_employees`    — `/v1/data/employee-list` → upsert_employee
-    - `sync_departments`  — `/v1/data/department-list` → Faculty
-    - `sync_groups`       — `/v1/data/group-list` → AcademicGroup
-    - `sync_curricula`    — `/v1/data/curriculum-list` → Curriculum
+Sync turlari (bog'liqlik tartibida):
+    classifiers  — /v1/data/classifier-list   -> hemis_classifiers
+    departments  — /v1/data/department-list   -> faculties (11) + departments (12)
+    specialties  — /v1/data/specialty-list    -> specialties
+    groups       — /v1/data/group-list        -> academic_groups
+    curricula    — /v1/data/curriculum-list   -> curricula
+    semesters    — /v1/data/semester-list     -> academic_semesters
+    subjects     — /v1/data/subject-meta-list -> subjects
+    students     — /v1/data/student-list      -> users+profiles (+ 'student' roli)
+    employees    — /v1/data/employee-list     -> users+profiles (o'qituvchilarga 'teacher')
 
 Har sync:
-  1. HemisSyncLog row yaratiladi (status='pending')
-  2. HEMIS Backend API'dan paginatsiya bilan ma'lumotlar olinadi
-  3. Har element uchun tegishli upsert_* helper chaqiriladi
-  4. Yutgan/o'tkazib yuborilgan/xato sonlari yiqilib log'ga yoziladi
-  5. Final status: 'success' yoki 'failed'
+  1. `hemis_sync_log` yozuvi (status='pending')
+  2. Barcha sahifalar o'qiladi (HEMIS limit 200)
+  3. Har element alohida SAVEPOINT ichida upsert qilinadi — bitta buzuq yozuv
+     butun sync'ni to'xtatmaydi
+  4. Natija: success / partial / failed / skipped
 
-`HEMIS_SYNC_ENABLED=False` (default) bo'lsa, log 'skipped' bilan yoziladi.
+`HEMIS_SYNC_ENABLED=False` bo'lsa log 'skipped' bilan yoziladi.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
 from sqlalchemy import select
@@ -30,10 +32,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.integrations.hemis import academic_upsert as au
 from app.integrations.hemis.client import HemisClient, HemisError
 from app.integrations.hemis.models import HemisSyncLog
-from app.modules.academic.models import AcademicGroup, Faculty
+from app.modules.rbac.models import Role, UserRole
 from app.modules.users.hemis_sync import upsert_employee, upsert_student
+from app.modules.users.models import User
 
 logger = get_logger(__name__)
 
@@ -41,15 +45,37 @@ logger = get_logger(__name__)
 class SyncResult(TypedDict):
     log_id: int
     sync_type: str
-    status: str  # 'success' | 'failed' | 'skipped'
+    status: str  # 'success' | 'partial' | 'failed' | 'skipped'
     upserted: int
     failed: int
     total: int
     last_error: str | None
 
 
+# entity -> hemis_sync_log.sync_type
+_LOG_TYPES: dict[str, str] = {
+    "classifiers": "classifier_list",
+    "departments": "department_list",
+    "specialties": "specialty_list",
+    "groups": "group_list",
+    "curricula": "curriculum_list",
+    "semesters": "semester_list",
+    "subjects": "subject_list",
+    "students": "student_list",
+    "employees": "employee_list",
+}
+
+# `all` uchun tartib — FK bog'liqliklari bo'yicha
+SYNC_ORDER: tuple[str, ...] = tuple(_LOG_TYPES)
+SUPPORTED_SYNC_TYPES: tuple[str, ...] = SYNC_ORDER
+
+# Bitta yozuv upsert funksiyasi: (db, item) -> True (yozildi) / False (o'tkazildi)
+ItemHandler = Callable[[AsyncSession, dict[str, Any]], Awaitable[bool]]
+PageFetcher = Callable[[HemisClient, int, int], Awaitable[dict[str, Any]]]
+
+
 # ============================================================================
-# Internal helpers
+# Log helpers
 # ============================================================================
 
 
@@ -76,15 +102,17 @@ async def _finalize_log(
     failed: int,
     total: int,
     last_error: str | None = None,
+    skipped: int = 0,
 ) -> None:
     log.status = status
     log.attempts = (log.attempts or 0) + 1
     log.response = {
         "upserted": upserted,
         "failed": failed,
+        "skipped": skipped,
         "total": total,
     }
-    log.last_error = last_error
+    log.last_error = (last_error or None) and last_error[:2000]
     log.completed_at = datetime.now(UTC)
 
 
@@ -108,18 +136,20 @@ def _build_result(
 
 
 # ============================================================================
-# Sync: Students
+# Generic paginated runner
 # ============================================================================
 
 
-async def sync_students(
-    db: AsyncSession, *, page_size: int = 100, max_pages: int = 100
+async def _run_paged(
+    db: AsyncSession,
+    entity: str,
+    fetch: PageFetcher,
+    handle: ItemHandler,
+    *,
+    payload: dict | None = None,
+    max_pages: int = 500,
 ) -> SyncResult:
-    """`/v1/data/student-list` → User+Profile upsert.
-
-    Paginatsiya: max_pages × page_size.
-    """
-    log = await _create_log(db, "student_list")
+    log = await _create_log(db, _LOG_TYPES[entity], payload)
 
     if not settings.HEMIS_SYNC_ENABLED:
         await _finalize_log(
@@ -129,345 +159,337 @@ async def sync_students(
         await db.flush()
         return _build_result(log, last_error="sync disabled")
 
-    upserted = 0
-    failed = 0
-    total = 0
+    upserted = failed = skipped = total = 0
     last_error: str | None = None
+    page_size = max(1, min(settings.HEMIS_SYNC_PAGE_SIZE, 200))
 
     try:
         async with HemisClient() as client:
             for page in range(1, max_pages + 1):
-                resp = await client.student_list(page=page, limit=page_size)
-                items: list[dict[str, Any]] = resp.get("items", [])
+                resp = await fetch(client, page, page_size)
+                items: list[dict[str, Any]] = resp.get("items") or []
                 if not items:
                     break
                 total += len(items)
                 for item in items:
+                    if not isinstance(item, dict):
+                        skipped += 1
+                        continue
                     try:
-                        await upsert_student(db, item)
-                        upserted += 1
-                    except Exception as exc:  # noqa: BLE001
+                        async with db.begin_nested():
+                            ok = await handle(db, item)
+                        if ok:
+                            upserted += 1
+                        else:
+                            skipped += 1
+                    except Exception as exc:  # noqa: BLE001 — har yozuv mustaqil
                         failed += 1
                         last_error = f"item id={item.get('id')}: {exc}"
                         logger.warning(
-                            "hemis_sync.student.failed", item_id=item.get("id"), error=str(exc)
-                        )
-                # pagination tugadi
-                pagination = resp.get("pagination", {})
-                if page >= pagination.get("pageCount", page):
-                    break
-        status = "failed" if failed and not upserted else "success"
-        await _finalize_log(
-            log, status=status, upserted=upserted, failed=failed, total=total,
-            last_error=last_error,
-        )
-    except HemisError as exc:
-        await _finalize_log(
-            log, status="failed", upserted=upserted, failed=failed, total=total,
-            last_error=f"HEMIS error: {exc}",
-        )
-        last_error = str(exc)
-        logger.error("hemis_sync.students.fatal", error=str(exc))
-
-    await db.flush()
-    return _build_result(
-        log, upserted=upserted, failed=failed, total=total, last_error=last_error
-    )
-
-
-# ============================================================================
-# Sync: Employees
-# ============================================================================
-
-
-async def sync_employees(
-    db: AsyncSession, *, page_size: int = 100, max_pages: int = 50
-) -> SyncResult:
-    log = await _create_log(db, "employee_list")
-
-    if not settings.HEMIS_SYNC_ENABLED:
-        await _finalize_log(
-            log, status="skipped", upserted=0, failed=0, total=0,
-            last_error="HEMIS_SYNC_ENABLED=False",
-        )
-        await db.flush()
-        return _build_result(log, last_error="sync disabled")
-
-    upserted = 0
-    failed = 0
-    total = 0
-    last_error: str | None = None
-
-    try:
-        async with HemisClient() as client:
-            for page in range(1, max_pages + 1):
-                resp = await client.employee_list(page=page, limit=page_size)
-                items: list[dict[str, Any]] = resp.get("items", [])
-                if not items:
-                    break
-                total += len(items)
-                for item in items:
-                    try:
-                        await upsert_employee(db, item)
-                        upserted += 1
-                    except Exception as exc:  # noqa: BLE001
-                        failed += 1
-                        last_error = f"item id={item.get('id')}: {exc}"
-                        logger.warning(
-                            "hemis_sync.employee.failed",
+                            "hemis_sync.item_failed",
+                            entity=entity,
                             item_id=item.get("id"),
-                            error=str(exc),
+                            error=str(exc)[:300],
                         )
-                pagination = resp.get("pagination", {})
-                if page >= pagination.get("pageCount", page):
+                pagination = resp.get("pagination") or {}
+                page_count = au.to_int(pagination.get("pageCount"))
+                if page_count is None or page >= page_count:
                     break
-        status = "failed" if failed and not upserted else "success"
+        if failed and not upserted:
+            status = "failed"
+        elif failed:
+            status = "partial"
+        else:
+            status = "success"
         await _finalize_log(
             log, status=status, upserted=upserted, failed=failed, total=total,
-            last_error=last_error,
+            last_error=last_error, skipped=skipped,
         )
     except HemisError as exc:
+        last_error = f"HEMIS error: {exc}"
         await _finalize_log(
             log, status="failed", upserted=upserted, failed=failed, total=total,
-            last_error=f"HEMIS error: {exc}",
+            last_error=last_error, skipped=skipped,
         )
-        last_error = str(exc)
-        logger.error("hemis_sync.employees.fatal", error=str(exc))
+        logger.error("hemis_sync.fatal", entity=entity, error=str(exc))
 
     await db.flush()
+    logger.info(
+        "hemis_sync.done",
+        entity=entity,
+        status=log.status,
+        upserted=upserted,
+        failed=failed,
+        skipped=skipped,
+        total=total,
+    )
     return _build_result(
         log, upserted=upserted, failed=failed, total=total, last_error=last_error
     )
 
 
 # ============================================================================
-# Sync: Departments (HEMIS Department → bizning Faculty)
+# Roles
 # ============================================================================
 
 
-async def _upsert_faculty_from_hemis(
-    db: AsyncSession, data: dict[str, Any]
-) -> Faculty:
-    """HEMIS Department dict → Faculty upsert."""
-    hemis_id = data["id"]
-    fac = (
-        await db.execute(select(Faculty).where(Faculty.hemis_id == hemis_id))
-    ).scalar_one_or_none()
+async def _role_id(db: AsyncSession, code: str, cache: dict[str, int | None]) -> int | None:
+    if code not in cache:
+        cache[code] = (
+            await db.execute(select(Role.id).where(Role.code == code))
+        ).scalar_one_or_none()
+    return cache[code]
 
-    structure_type = None
-    locality_type = None
-    if isinstance(data.get("structureType"), dict):
-        structure_type = data["structureType"].get("code")
-    if isinstance(data.get("localityType"), dict):
-        locality_type = data["localityType"].get("code")
 
-    from app.core.tenant import get_xiu_org_id
-
-    if fac is None:
-        # Yangi Faculty — XIU organization id
-        org_id = await get_xiu_org_id(db)
-        fac = Faculty(
-            organization_id=org_id,
-            code=data.get("code") or f"hemis-{hemis_id}",
-            name=data["name"],
-            hemis_id=hemis_id,
-            hemis_code=data.get("code"),
-            hemis_parent_id=data.get("parent"),
-            structure_type=structure_type,
-            locality_type=locality_type,
-            is_active=bool(data.get("active", True)),
+async def _ensure_global_role(
+    db: AsyncSession, user: User, code: str, cache: dict[str, int | None]
+) -> None:
+    role_id = await _role_id(db, code, cache)
+    if role_id is None:
+        return
+    exists = (
+        await db.execute(
+            select(UserRole.id).where(
+                UserRole.user_id == user.id,
+                UserRole.role_id == role_id,
+                UserRole.scope_type == "global",
+            )
         )
-        db.add(fac)
+    ).scalar_one_or_none()
+    if exists is None:
+        db.add(UserRole(user_id=user.id, role_id=role_id, scope_type="global"))
         await db.flush()
-    else:
-        fac.name = data["name"]
-        fac.hemis_code = data.get("code") or fac.hemis_code
-        fac.hemis_parent_id = data.get("parent")
-        if structure_type:
-            fac.structure_type = structure_type
-        if locality_type:
-            fac.locality_type = locality_type
-        fac.is_active = bool(data.get("active", True))
-    return fac
+
+
+# ============================================================================
+# Entity syncs
+# ============================================================================
+
+
+async def sync_classifiers(db: AsyncSession) -> SyncResult:
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        return await au.upsert_classifier_options(db, item) > 0
+
+    return await _run_paged(
+        db, "classifiers",
+        lambda c, p, n: c.classifier_list(page=p, limit=n),
+        handle,
+    )
 
 
 async def sync_departments(db: AsyncSession) -> SyncResult:
-    log = await _create_log(db, "department_list")
+    """Avval fakultetlar, keyin kafedralar (kafedra ota fakultetga bog'lanadi)."""
+    fac_codes = ",".join(sorted(au.faculty_structure_codes()))
+    dep_codes = au.department_structure_codes()
 
-    if not settings.HEMIS_SYNC_ENABLED:
-        await _finalize_log(
-            log, status="skipped", upserted=0, failed=0, total=0,
-            last_error="HEMIS_SYNC_ENABLED=False",
+    async def fetch(c: HemisClient, page: int, n: int) -> dict[str, Any]:
+        resp = await c.department_list(page=page, limit=n, params={"active": "all"})
+        # Fakultetlar birinchi bo'lishi uchun sahifa ichida saralaymiz
+        items = sorted(
+            resp.get("items") or [],
+            key=lambda d: 0 if au.code_of(d.get("structureType")) not in dep_codes else 1,
         )
-        await db.flush()
-        return _build_result(log, last_error="sync disabled")
+        return {**resp, "items": items}
 
-    upserted = 0
-    failed = 0
-    total = 0
-    last_error: str | None = None
+    orphans: list[int] = []
 
-    try:
-        async with HemisClient() as client:
-            items: list[dict[str, Any]] = await client.department_list()
-        total = len(items)
-        for item in items:
-            try:
-                await _upsert_faculty_from_hemis(db, item)
-                upserted += 1
-            except Exception as exc:  # noqa: BLE001
-                failed += 1
-                last_error = f"item id={item.get('id')}: {exc}"
-                logger.warning(
-                    "hemis_sync.department.failed",
-                    item_id=item.get("id"),
-                    error=str(exc),
-                )
-        status = "failed" if failed and not upserted else "success"
-        await _finalize_log(
-            log, status=status, upserted=upserted, failed=failed, total=total,
-            last_error=last_error,
-        )
-    except HemisError as exc:
-        await _finalize_log(
-            log, status="failed", upserted=upserted, failed=failed, total=total,
-            last_error=f"HEMIS error: {exc}",
-        )
-        last_error = str(exc)
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        kind = await au.upsert_structure_unit(db, item)
+        if kind == "skipped" and au.code_of(item.get("structureType")) in dep_codes:
+            orphans.append(au.id_of(item) or 0)
+        return kind != "skipped"
 
-    await db.flush()
-    return _build_result(
-        log, upserted=upserted, failed=failed, total=total, last_error=last_error
+    result = await _run_paged(
+        db, "departments", fetch, handle, payload={"faculty_structure_types": fac_codes}
     )
-
-
-# ============================================================================
-# Sync: Groups
-# ============================================================================
-
-
-async def _upsert_group_from_hemis(
-    db: AsyncSession, data: dict[str, Any]
-) -> AcademicGroup:
-    hemis_id = data["id"]
-    grp = (
-        await db.execute(
-            select(AcademicGroup).where(AcademicGroup.hemis_id == hemis_id)
+    # Kafedra o'z fakultetidan oldingi sahifada kelgan bo'lsa ota topilmagan —
+    # faqat shunday holatda ikkinchi o'tish qilamiz.
+    if orphans and result["status"] in ("success", "partial"):
+        second = await _run_paged(
+            db, "departments",
+            lambda c, p, n: c.department_list(page=p, limit=n, params={"active": "all"}),
+            lambda db, item: _second_pass_department(db, item, set(orphans)),
+            payload={"pass": 2, "orphans": len(orphans)},
         )
-    ).scalar_one_or_none()
+        result["upserted"] += second["upserted"]
+    return result
 
-    edu_lang = None
-    if isinstance(data.get("educationLang"), dict):
-        edu_lang = data["educationLang"].get("code")
 
-    # Faculty linkage (HEMIS group.department → bizning faculty.hemis_id)
-    faculty_id = None
-    dep_hemis_id = data.get("department")
-    if isinstance(dep_hemis_id, dict):
-        dep_hemis_id = dep_hemis_id.get("id")
-    if dep_hemis_id:
-        fac = (
-            await db.execute(select(Faculty).where(Faculty.hemis_id == dep_hemis_id))
-        ).scalar_one_or_none()
-        if fac:
-            faculty_id = fac.id
+async def _second_pass_department(
+    db: AsyncSession, item: dict[str, Any], orphan_ids: set[int]
+) -> bool:
+    if au.id_of(item) not in orphan_ids:
+        return False
+    return await au.upsert_department(db, item) is not None
 
-    if grp is None:
-        grp = AcademicGroup(
-            hemis_id=hemis_id,
-            name=data.get("name", f"group-{hemis_id}"),
-            education_lang=edu_lang,
-            faculty_id=faculty_id,
-            is_active=True,
-            hemis_last_synced_at=datetime.now(UTC),
-        )
-        db.add(grp)
-        await db.flush()
-    else:
-        grp.name = data.get("name") or grp.name
-        if edu_lang:
-            grp.education_lang = edu_lang
-        if faculty_id:
-            grp.faculty_id = faculty_id
-        grp.hemis_last_synced_at = datetime.now(UTC)
-    return grp
+
+async def sync_specialties(db: AsyncSession) -> SyncResult:
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        return await au.upsert_specialty(db, item) is not None
+
+    return await _run_paged(
+        db, "specialties", lambda c, p, n: c.specialty_list(page=p, limit=n), handle
+    )
 
 
 async def sync_groups(db: AsyncSession) -> SyncResult:
-    log = await _create_log(db, "group_list")
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        return await au.upsert_group(db, item) is not None
 
-    if not settings.HEMIS_SYNC_ENABLED:
-        await _finalize_log(
-            log, status="skipped", upserted=0, failed=0, total=0,
-            last_error="HEMIS_SYNC_ENABLED=False",
-        )
-        await db.flush()
-        return _build_result(log, last_error="sync disabled")
-
-    upserted = 0
-    failed = 0
-    total = 0
-    last_error: str | None = None
-
-    try:
-        async with HemisClient() as client:
-            items: list[dict[str, Any]] = await client.group_list()
-        total = len(items)
-        for item in items:
-            try:
-                await _upsert_group_from_hemis(db, item)
-                upserted += 1
-            except Exception as exc:  # noqa: BLE001
-                failed += 1
-                last_error = f"item id={item.get('id')}: {exc}"
-                logger.warning(
-                    "hemis_sync.group.failed", item_id=item.get("id"), error=str(exc)
-                )
-        status = "failed" if failed and not upserted else "success"
-        await _finalize_log(
-            log, status=status, upserted=upserted, failed=failed, total=total,
-            last_error=last_error,
-        )
-    except HemisError as exc:
-        await _finalize_log(
-            log, status="failed", upserted=upserted, failed=failed, total=total,
-            last_error=f"HEMIS error: {exc}",
-        )
-        last_error = str(exc)
-
-    await db.flush()
-    return _build_result(
-        log, upserted=upserted, failed=failed, total=total, last_error=last_error
+    return await _run_paged(
+        db, "groups", lambda c, p, n: c.group_list(page=p, limit=n), handle
     )
+
+
+async def sync_curricula(db: AsyncSession) -> SyncResult:
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        return await au.upsert_curriculum(db, item) is not None
+
+    return await _run_paged(
+        db, "curricula", lambda c, p, n: c.curriculum_list(page=p, limit=n), handle
+    )
+
+
+async def sync_semesters(db: AsyncSession) -> SyncResult:
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        return await au.upsert_semester(db, item) is not None
+
+    return await _run_paged(
+        db, "semesters", lambda c, p, n: c.semester_list(page=p, limit=n), handle
+    )
+
+
+async def sync_subjects(db: AsyncSession) -> SyncResult:
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        return await au.upsert_subject(db, item) is not None
+
+    return await _run_paged(
+        db, "subjects", lambda c, p, n: c.subject_meta_list(page=p, limit=n), handle
+    )
+
+
+async def _last_success_at(db: AsyncSession, sync_type: str) -> datetime | None:
+    return (
+        await db.execute(
+            select(HemisSyncLog.completed_at)
+            .where(
+                HemisSyncLog.sync_type == sync_type,
+                HemisSyncLog.status == "success",
+                HemisSyncLog.completed_at.is_not(None),
+            )
+            .order_by(HemisSyncLog.completed_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def sync_students(db: AsyncSession, *, incremental: bool = False) -> SyncResult:
+    """Talabalar. `incremental=True` — faqat oxirgi muvaffaqiyatli sync'dan keyin
+    o'zgarganlar (`updated_at_from`, 1 soat zaxira bilan)."""
+    params: dict[str, Any] = {}
+    if incremental:
+        last = await _last_success_at(db, _LOG_TYPES["students"])
+        if last is not None:
+            params["updated_at_from"] = int((last - timedelta(hours=1)).timestamp())
+    roles: dict[str, int | None] = {}
+
+    async def handle(db: AsyncSession, item: dict[str, Any]) -> bool:
+        user = await upsert_student(db, item)
+        await _ensure_global_role(db, user, "student", roles)
+        return True
+
+    return await _run_paged(
+        db, "students",
+        lambda c, p, n: c.student_list(page=p, limit=n, params=params),
+        handle,
+        payload={"incremental": incremental, **params},
+    )
+
+
+async def sync_employees(db: AsyncSession) -> SyncResult:
+    """Barcha xodimlar; HEMIS 'teacher' ro'yxatidagilarga `teacher` roli."""
+    roles: dict[str, int | None] = {}
+    teacher_ids: set[int] = set()
+
+    async def fetch_teachers(c: HemisClient, page: int, n: int) -> dict[str, Any]:
+        return await c.employee_list(page=page, limit=n, type_="teacher")
+
+    async def handle_teacher(db: AsyncSession, item: dict[str, Any]) -> bool:
+        user = await upsert_employee(db, item)
+        await _ensure_global_role(db, user, "teacher", roles)
+        teacher_ids.add(user.id)
+        return True
+
+    result = await _run_paged(
+        db, "employees", fetch_teachers, handle_teacher, payload={"type": "teacher"}
+    )
+    if result["status"] == "failed":
+        return result
+
+    async def fetch_staff(c: HemisClient, page: int, n: int) -> dict[str, Any]:
+        return await c.employee_list(page=page, limit=n, type_="employee")
+
+    async def handle_staff(db: AsyncSession, item: dict[str, Any]) -> bool:
+        await upsert_employee(db, item)
+        return True
+
+    staff = await _run_paged(
+        db, "employees", fetch_staff, handle_staff, payload={"type": "employee"}
+    )
+    result["upserted"] += staff["upserted"]
+    result["failed"] += staff["failed"]
+    result["total"] += staff["total"]
+    result["last_error"] = staff["last_error"] or result["last_error"]
+    return result
 
 
 # ============================================================================
 # Public dispatcher
 # ============================================================================
 
-# Mavjud sync turlari
-SUPPORTED_SYNC_TYPES = ("students", "employees", "departments", "groups")
+
+_SYNCERS: dict[str, Callable[[AsyncSession], Awaitable[SyncResult]]] = {
+    "classifiers": sync_classifiers,
+    "departments": sync_departments,
+    "specialties": sync_specialties,
+    "groups": sync_groups,
+    "curricula": sync_curricula,
+    "semesters": sync_semesters,
+    "subjects": sync_subjects,
+    "students": sync_students,
+    "employees": sync_employees,
+}
 
 
-async def run_sync(db: AsyncSession, entity: str) -> SyncResult:
-    """Universal dispatcher — admin API'dan ishlatiladi.
+async def run_sync(
+    db: AsyncSession, entity: str, *, incremental: bool = False
+) -> SyncResult:
+    """Universal dispatcher — admin API, CLI va scheduler ishlatadi.
 
-    Tartib (groups dan oldin departments — FK uchun):
-        departments → groups → students → employees
+    `all` — SYNC_ORDER bo'yicha hammasi; natija yig'indisi qaytadi
+    (log_id — oxirgi bosqichniki).
     """
-    if entity == "students":
-        return await sync_students(db)
-    if entity == "employees":
-        return await sync_employees(db)
-    if entity == "departments":
-        return await sync_departments(db)
-    if entity == "groups":
-        return await sync_groups(db)
     if entity == "all":
-        # Tartibga muvofiq cascade sync
-        results = {}
-        for e in ("departments", "groups", "students", "employees"):
-            results[e] = await run_sync(db, e)
-        # Eng oxirgi resultni qaytaramiz (umumiy log id sifatida)
-        return results["employees"]
-    raise ValueError(f"Unknown sync entity: {entity}")
+        agg: SyncResult | None = None
+        for e in SYNC_ORDER:
+            r = await run_sync(db, e, incremental=incremental)
+            if agg is None:
+                agg = {**r, "sync_type": "all"}
+            else:
+                agg["upserted"] += r["upserted"]
+                agg["failed"] += r["failed"]
+                agg["total"] += r["total"]
+                agg["log_id"] = r["log_id"]
+                agg["last_error"] = r["last_error"] or agg["last_error"]
+                if r["status"] in ("failed", "partial") and agg["status"] != "failed":
+                    agg["status"] = "partial"
+                elif r["status"] == "skipped":
+                    agg["status"] = "skipped"
+        assert agg is not None
+        return agg
+    if entity == "students":
+        return await sync_students(db, incremental=incremental)
+    fn = _SYNCERS.get(entity)
+    if fn is None:
+        raise ValueError(f"Unknown sync entity: {entity}")
+    return await fn(db)

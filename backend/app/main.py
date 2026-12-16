@@ -57,9 +57,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Phase 11b — chat WebSocket fan-out (Redis pub/sub)
     await ws_manager.attach_redis(redis_client)
 
+    # HEMIS avtomatik sync (HEMIS_SYNC_INTERVAL_MINUTES > 0 bo'lsa; Redis lock bilan)
+    from app.integrations.hemis.scheduler import start_scheduler
+
+    hemis_task = start_scheduler(redis_client)
+
     yield
 
     logger.info("app.stop")
+    if hemis_task is not None:
+        hemis_task.cancel()
     await ws_manager.shutdown()
     await redis_client.aclose()
 

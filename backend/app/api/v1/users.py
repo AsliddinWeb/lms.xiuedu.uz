@@ -23,6 +23,7 @@ from app.modules.auth.dependencies import (
 from app.modules.rbac.models import Role, UserRole
 from app.modules.rbac.schemas import RoleAssignmentRequest
 from app.modules.rbac.service import RBACService, has_permission
+from app.modules.users.academic_info import HemisAcademicInfo, build_academic_info
 from app.modules.users.models import Profile, User
 from app.modules.users.schemas import (
     AvatarResponse,
@@ -60,6 +61,8 @@ def _to_list_item(user: User) -> UserListItem:
         is_2fa_enabled=user.is_2fa_enabled,
         last_login_at=user.last_login_at,
         tenant_id=user.tenant_id,
+        hemis_id=user.hemis_id,
+        hemis_login=user.hemis_login,
         roles=sorted({ur.role.code for ur in user.user_roles}),
         created_at=user.created_at,
     )
@@ -89,6 +92,8 @@ def _profile_public(profile: Profile | None) -> ProfilePublic | None:
         country=profile.country,
         region=profile.region,
         district=profile.district,
+        terrain=profile.terrain,
+        citizenship=profile.citizenship,
         # Phase 10b — ijtimoiy klassifikatsiya
         social_category=profile.social_category,
         poverty_level=profile.poverty_level,
@@ -120,7 +125,12 @@ async def _load_me(db: DbSession, redis: RedisClient, user_id: int) -> tuple[Use
     return user, roles, perms
 
 
-def _build_me_response(user: User, roles: list[str], perms: list[str]) -> MeResponse:
+def _build_me_response(
+    user: User,
+    roles: list[str],
+    perms: list[str],
+    academic: HemisAcademicInfo | None = None,
+) -> MeResponse:
     return MeResponse(
         id=user.id,
         email=user.email,
@@ -149,6 +159,7 @@ def _build_me_response(user: User, roles: list[str], perms: list[str]) -> MeResp
         roles=roles,
         permissions=perms,
         profile=_profile_public(user.profile),
+        academic=academic,
         created_at=user.created_at,
     )
 
@@ -158,7 +169,9 @@ async def get_me(
     me: CurrentUser, db: DbSession, redis: RedisClient
 ) -> MeResponse:
     user, roles, perms = await _load_me(db, redis, me.id)
-    return _build_me_response(user, roles, perms)
+    return _build_me_response(
+        user, roles, perms, academic=await build_academic_info(db, user)
+    )
 
 
 @router.patch("/me", response_model=MeResponse, summary="O'z profilini yangilash")
@@ -363,7 +376,11 @@ async def get_user(
     rbac = RBACService(db, redis)
     perms = await rbac.get_user_permissions(user.id)
     item = _to_list_item(user)
-    return UserDetail(**item.model_dump(), permissions=perms)
+    return UserDetail(
+        **item.model_dump(),
+        permissions=perms,
+        academic=await build_academic_info(db, user),
+    )
 
 
 @router.patch("/{user_id}", response_model=UserDetail, summary="Foydalanuvchi ma'lumotlarini tahrirlash")

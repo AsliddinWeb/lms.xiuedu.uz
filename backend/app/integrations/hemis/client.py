@@ -63,6 +63,28 @@ class HemisNotFoundError(HemisError):
 
 
 # ============================================================================
+# Helpers
+# ============================================================================
+
+
+def normalize_page(data: Any) -> dict[str, Any]:
+    """HEMIS ro'yxat javobini `{items: [...], pagination: {...}}` ko'rinishiga keltiradi.
+
+    Real API `data = {items, pagination}` qaytaradi; ba'zi eski/mock javoblar
+    to'g'ridan-to'g'ri ro'yxat. Pagination ham ba'zan ro'yxat ichida keladi.
+    """
+    if isinstance(data, list):
+        return {"items": data, "pagination": {"page": 1, "pageCount": 1, "totalCount": len(data)}}
+    if not isinstance(data, dict):
+        raise HemisError(f"HEMIS ro'yxat javobi yaroqsiz: {type(data).__name__}")
+    items = data.get("items") or []
+    pagination = data.get("pagination") or {}
+    if isinstance(pagination, list):
+        pagination = pagination[0] if pagination else {}
+    return {"items": items, "pagination": pagination}
+
+
+# ============================================================================
 # Client
 # ============================================================================
 
@@ -93,9 +115,16 @@ class HemisClient:
             base_url or settings.HEMIS_API_URL or self.DEFAULT_BASE_URL
         ).rstrip("/")
         self.mode = mode or settings.HEMIS_MODE
+        # Fail-closed: mock rejim har qanday login/parolni qabul qiladi.
+        # Production'da hech qachon ishlamasligi kerak (boot validatsiyasidan
+        # tashqari ikkinchi himoya qatlami).
+        if self.mode == "mock" and settings.is_production:
+            raise HemisError(
+                "HEMIS mock rejimi production'da taqiqlangan", status_code=503
+            )
         self._client: httpx.AsyncClient | None = None
 
-    async def __aenter__(self) -> "HemisClient":
+    async def __aenter__(self) -> HemisClient:
         if self.mode == "real":
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,
@@ -363,15 +392,27 @@ class HemisClient:
         return token or settings.HEMIS_API_TOKEN or None
 
     async def student_list(
-        self, *, page: int = 1, limit: int = 100, token: str | None = None
+        self,
+        *,
+        page: int = 1,
+        limit: int = 100,
+        token: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """`GET /v1/data/student-list` — barcha talabalar (admin sync)."""
+        """`GET /v1/data/student-list` — talabalar (admin sync).
+
+        `params` — HEMIS filtrlari, masalan `{"updated_at_from": 1700000000}`.
+        """
         if self.mode == "mock":
-            return self._envelope_data(mock_data.mock_student_list("admin", page, limit))
-        return await self._get(
-            "/v1/data/student-list",
-            token=self._backend_token(token),
-            params={"page": page, "limit": limit},
+            return normalize_page(
+                self._envelope_data(mock_data.mock_student_list("admin", page, limit))
+            )
+        return normalize_page(
+            await self._get(
+                "/v1/data/student-list",
+                token=self._backend_token(token),
+                params={"page": page, "limit": limit, **(params or {})},
+            )
         )
 
     async def employee_list(
@@ -384,32 +425,102 @@ class HemisClient:
     ) -> dict[str, Any]:
         """`GET /v1/data/employee-list` — o'qituvchilar va hodimlar (admin sync)."""
         if self.mode == "mock":
-            return self._envelope_data(
-                mock_data.mock_employee_list("admin", page, limit, type_)
+            return normalize_page(
+                self._envelope_data(mock_data.mock_employee_list("admin", page, limit, type_))
             )
-        return await self._get(
-            "/v1/data/employee-list",
-            token=self._backend_token(token),
-            params={"page": page, "limit": limit, "type": type_},
+        return normalize_page(
+            await self._get(
+                "/v1/data/employee-list",
+                token=self._backend_token(token),
+                params={"page": page, "limit": limit, "type": type_},
+            )
         )
 
-    async def department_list(self, *, token: str | None = None) -> list[dict[str, Any]]:
-        """`GET /v1/data/department-list` — fakultetlar/kafedralar."""
+    async def _paged_get(
+        self,
+        path: str,
+        mock_fn: Any,
+        *,
+        page: int,
+        limit: int,
+        token: str | None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Backend API ro'yxat endpointi -> `{items, pagination}` (normallashtirilgan)."""
         if self.mode == "mock":
-            return self._envelope_data(mock_data.mock_department_list("admin"))
-        return await self._get("/v1/data/department-list", token=self._backend_token(token))
+            data = self._envelope_data(mock_fn("admin", page, limit))
+        else:
+            q = {"page": page, "limit": limit, **(params or {})}
+            data = await self._get(path, token=self._backend_token(token), params=q)
+        return normalize_page(data)
 
-    async def group_list(self, *, token: str | None = None) -> list[dict[str, Any]]:
-        """`GET /v1/data/group-list` — barcha akademik guruhlar."""
-        if self.mode == "mock":
-            return self._envelope_data(mock_data.mock_group_list("admin"))
-        return await self._get("/v1/data/group-list", token=self._backend_token(token))
+    async def department_list(
+        self,
+        *,
+        page: int = 1,
+        limit: int = 200,
+        token: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """`GET /v1/data/department-list` — fakultet/kafedra/bo'limlar."""
+        return await self._paged_get(
+            "/v1/data/department-list", mock_data.mock_department_list,
+            page=page, limit=limit, token=token, params=params,
+        )
 
-    async def curriculum_list(self, *, token: str | None = None) -> list[dict[str, Any]]:
-        """`GET /v1/data/curriculum-list` — barcha o'quv rejalar."""
-        if self.mode == "mock":
-            return self._envelope_data(mock_data.mock_curriculum_list("admin"))
-        return await self._get("/v1/data/curriculum-list", token=self._backend_token(token))
+    async def specialty_list(
+        self, *, page: int = 1, limit: int = 200, token: str | None = None
+    ) -> dict[str, Any]:
+        """`GET /v1/data/specialty-list` — yo'nalishlar."""
+        return await self._paged_get(
+            "/v1/data/specialty-list", mock_data.mock_specialty_list,
+            page=page, limit=limit, token=token,
+        )
+
+    async def group_list(
+        self, *, page: int = 1, limit: int = 200, token: str | None = None
+    ) -> dict[str, Any]:
+        """`GET /v1/data/group-list` — akademik guruhlar."""
+        return await self._paged_get(
+            "/v1/data/group-list", mock_data.mock_group_list,
+            page=page, limit=limit, token=token,
+        )
+
+    async def curriculum_list(
+        self, *, page: int = 1, limit: int = 200, token: str | None = None
+    ) -> dict[str, Any]:
+        """`GET /v1/data/curriculum-list` — o'quv rejalar."""
+        return await self._paged_get(
+            "/v1/data/curriculum-list", mock_data.mock_curriculum_list,
+            page=page, limit=limit, token=token,
+        )
+
+    async def semester_list(
+        self, *, page: int = 1, limit: int = 200, token: str | None = None
+    ) -> dict[str, Any]:
+        """`GET /v1/data/semester-list` — semestrlar va o'quv haftalari."""
+        return await self._paged_get(
+            "/v1/data/semester-list", mock_data.mock_semester_list,
+            page=page, limit=limit, token=token,
+        )
+
+    async def subject_meta_list(
+        self, *, page: int = 1, limit: int = 200, token: str | None = None
+    ) -> dict[str, Any]:
+        """`GET /v1/data/subject-meta-list` — fanlar katalogi."""
+        return await self._paged_get(
+            "/v1/data/subject-meta-list", mock_data.mock_subject_meta_list,
+            page=page, limit=limit, token=token,
+        )
+
+    async def classifier_list(
+        self, *, page: int = 1, limit: int = 200, token: str | None = None
+    ) -> dict[str, Any]:
+        """`GET /v1/data/classifier-list` — barcha klassifikatorlar (options bilan)."""
+        return await self._paged_get(
+            "/v1/data/classifier-list", mock_data.mock_classifier_list,
+            page=page, limit=limit, token=token,
+        )
 
     # ========================================================================
     # 5. TUTOR API (pedagog)
